@@ -140,7 +140,36 @@ struct ContentView: View {
         } else {
             reply = "Recebi: “\(text)”. Este protótipo funciona offline com respostas limitadas. Abra a aba Site para acessar sua IA original."
         }
-        messages.append(ChatEntry(text: reply, isUser: false))
+        if lowered.contains("imagem") || lowered.contains("quem é você") {
+            messages.append(ChatEntry(text: reply, isUser: false))
+        } else {
+            Task {
+                let answer = await researchAnswer(text)
+                messages.append(ChatEntry(text: answer ?? reply, isUser: false))
+            }
+        }
+    }
+
+    private func researchAnswer(_ question: String) async -> String? {
+        let cleaned = question.replacingOccurrences(of: "^(pesquise|o que é|quem é|me fale sobre|explique)\\s+", with: "", options: [.regularExpression,.caseInsensitive]).trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+        guard cleaned.count > 2, cleaned.count < 300 else { return nil }
+        var components = URLComponents(string:"https://pt.wikipedia.org/w/api.php")!
+        components.queryItems = ["action":"query","generator":"search","gsrsearch":cleaned,"gsrlimit":"3","prop":"extracts|info","exintro":"1","explaintext":"1","exsentences":"4","inprop":"url","format":"json"].map { URLQueryItem(name:$0.key,value:$0.value) }
+        guard let url = components.url else { return nil }
+        do {
+            var request = URLRequest(url:url,timeoutInterval:15)
+            request.setValue("PiriquitoAI/3.1 (Wikipedia research)",forHTTPHeaderField:"User-Agent")
+            let (data, _) = try await URLSession.shared.data(for:request)
+            guard let root = try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                  let query = root["query"] as? [String:Any],
+                  let pages = query["pages"] as? [String:Any] else { return nil }
+            let ranked = pages.values.compactMap { $0 as? [String:Any] }.sorted { ($0["index"] as? Int ?? 99) < ($1["index"] as? Int ?? 99) }
+            let results = ranked.prefix(2).compactMap { page -> String? in
+                guard let title = page["title"] as? String, let extract = page["extract"] as? String, !extract.isEmpty, let link = page["fullurl"] as? String else { return nil }
+                return title + ": " + String(extract.prefix(900)) + "\nFonte: " + link
+            }
+            return results.isEmpty ? nil : "Encontrei estas informações na Wikipédia (CC BY-SA):\n\n" + results.joined(separator:"\n\n")
+        } catch { return nil }
     }
 
     private func commonsPalette(_ prompt: String) async -> (SIMD3<Double>, URL)? {
@@ -209,7 +238,10 @@ struct ContentView: View {
         """)
         let textureSize = detailed ? 512 : 256
         let texture = js?.objectForKeyedSubscript("texture")?.call(withArguments:[textureSize])?.toArray() as? [NSNumber] ?? []
-        var state = seed.utf8.reduce(UInt64(12345)) { ($0 &* 31) &+ UInt64($1) }
+        var state = UInt64.random(in: 1...UInt64.max)
+        let phase = Double.random(in: -0.65...0.65)
+        let sunX = Double.random(in: 0.65...0.85)
+        let groundPhase = Double.random(in: 0...6.28)
         var pixels = [UInt8](repeating: 255, count: n*n*4)
         func ellipse(_ x: Double,_ y: Double,_ cx: Double,_ cy: Double,_ rx: Double,_ ry: Double) -> Double {
             let a = (x-cx)/rx, b = (y-cy)/ry
@@ -224,17 +256,17 @@ struct ContentView: View {
                 var color: SIMD3<Double>
                 if y < horizon {
                     color = night ? SIMD3(18,25,65) + SIMD3(40,35,55)*y : SIMD3(85,155,220) + SIMD3(120,65,20)*y
-                    if ellipse(x,y,0.78,0.19,0.07,0.07)<1 { color = SIMD3(255,235,160) }
+                    if ellipse(x,y,sunX,0.19,0.07,0.07)<1 { color = SIMD3(255,235,160) }
                 } else {
                     color = desert ? SIMD3(215,175,110) : SIMD3(75,135,65)
-                    color += SIMD3(repeating: 18*sin(x*16+y*24) + 7*sin(x*370+y*210) + noise*16)
-                    if snake && x>0.12 && x<0.9 { let shadow = abs(y-(0.70+0.09*sin(x*17))); color *= 1-0.28*exp(-shadow*shadow/0.0018) }
+                    color += SIMD3(repeating: 18*sin(x*16+y*24+groundPhase) + 7*sin(x*370+y*210) + noise*16)
+                    if snake && x>0.12 && x<0.9 { let shadow = abs(y-(0.70+0.09*sin(x*17+phase))); color *= 1-0.28*exp(-shadow*shadow/0.0018) }
                 }
                 var d = 2.0
                 if snake {
-                    let center = 0.68 + 0.09*sin(x*17)
+                    let center = 0.68 + 0.09*sin(x*17+phase)
                     if x>0.12 && x<0.86 { d = pow((y-center)/0.045,2) }
-                    d = min(d,ellipse(x,y,0.86,0.68+0.09*sin(0.86*17),0.075,0.055))
+                    d = min(d,ellipse(x,y,0.86,0.68+0.09*sin(0.86*17+phase),0.075,0.055))
                 } else if bird {
                     d = min(ellipse(x,y,0.48,0.58,0.19,0.23),ellipse(x,y,0.58,0.35,0.13,0.13))
                 } else if cat {
@@ -262,7 +294,7 @@ struct ContentView: View {
                 if bird && ellipse(x,y,0.63,0.33,0.019,0.019)<1 { color=SIMD3(12,15,20) }
                 if bird && x>0.68 && x<0.79 && abs(y-0.37)<(0.79-x)*0.45 { color=SIMD3(245,150,35) }
                 if cat && (ellipse(x,y,0.44,0.37,0.025,0.018)<1 || ellipse(x,y,0.56,0.37,0.025,0.018)<1) { color=SIMD3(15,25,18) }
-                if snake && ellipse(x,y,0.88,0.68+0.09*sin(0.86*17)-0.018,0.012,0.012)<1 { color=SIMD3(12,15,10) }
+                if snake && ellipse(x,y,0.88,0.68+0.09*sin(0.86*17+phase)-0.018,0.012,0.012)<1 { color=SIMD3(12,15,10) }
                 color += SIMD3(repeating: noise*(detailed ? 18 : 5))
                 let k=(j*n+i)*4
                 for channel in 0..<3 { pixels[k+channel]=UInt8(max(0,min(255,color[channel]))) }
