@@ -19,6 +19,12 @@ jobs:
         uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Convert original logo to iOS icon
+        run: |
+          set -euo pipefail
+          dir=PiriquitoAI/Assets.xcassets/AppIcon.appiconset
+          brew install imagemagick
+          magick "$dir/file_0000000086b8820ebce0b791e688a928.webp" -resize 1024x1024 -background '#10051f' -gravity center -extent 1024x1024 -alpha remove -alpha off PNG24:"$dir/AppIcon.png"
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build iPhone app (unsigned)
