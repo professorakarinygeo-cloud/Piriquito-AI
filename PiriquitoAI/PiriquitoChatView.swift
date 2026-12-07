@@ -1,6 +1,5 @@
 import SwiftUI
 import PhotosUI
-import Security
 import UIKit
 
 private struct PiriquitoMessage: Identifiable {
@@ -65,7 +64,6 @@ struct PiriquitoChatView: View {
     @State private var photoPreview: UIImage?
     @State private var logoJpegBase64 = ""
     @State private var ownerToken = ""
-    @State private var rememberToken = false
     @State private var requestInFlight = false
     @State private var submitted = false
     @State private var lastWorkflowURL: URL?
@@ -153,16 +151,14 @@ struct PiriquitoChatView: View {
 
     private var authorizationControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Autorização do proprietário")
+            Text("Teste privado do servidor")
                 .font(.headline)
-            Text("O secret salvo no GitHub Actions não pode ser lido pelo aplicativo. Para criar o IPA diretamente por este chat, configure o token do proprietário neste iPhone. Não envie o token em uma mensagem.")
+            Text("Somente o proprietário pode testar esta versão. Digite a chave BUILD_ACCESS_KEY do Cloudflare. Não use seu token GitHub.")
                 .font(.caption)
-            SecureField("Token GitHub do proprietário", text: $ownerToken)
+            SecureField("Chave de teste do servidor", text: $ownerToken)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
-            Toggle("Guardar com segurança neste iPhone", isOn: $rememberToken)
-                .font(.caption)
             Button("Autorizar e iniciar compilação") {
                 Task { await submitApp() }
             }
@@ -273,13 +269,8 @@ struct PiriquitoChatView: View {
             }
         case .confirm:
             if ["criar", "confirmar", "sim", "compilar", "gerar ipa"].contains(normalized) {
-                if let stored = loadStoredToken() {
-                    ownerToken = stored
-                    Task { await submitApp() }
-                } else {
-                    step = .authorize
-                    message("O projeto está pronto para enviar. Autorize sua conta de proprietário abaixo. Nunca envie seu token como mensagem do chat.")
-                }
+                step = .authorize
+                message("Teste privado: informe a chave do servidor no campo seguro. A autorização pública ainda não está disponível.")
             } else {
                 message("Digite CRIAR para compilar, RECOMEÇAR para refazer ou CANCELAR.")
             }
@@ -374,35 +365,11 @@ struct PiriquitoChatView: View {
         } catch { return nil }
     }
 
-    private func credentialQuery() -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "PiriquitoAI.OwnerGitHub",
-         kSecAttrAccount as String: "workflow-token"]
-    }
-
-    private func loadStoredToken() -> String? {
-        var query = credentialQuery()
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    private func saveStoredToken(_ token: String) {
-        var query = credentialQuery()
-        SecItemDelete(query as CFDictionary)
-        query[kSecValueData as String] = Data(token.utf8)
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        _ = SecItemAdd(query as CFDictionary, nil)
-    }
-
     @MainActor private func submitApp() async {
         let token = ownerToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else {
             step = .authorize
-            message("Configure o token no campo seguro antes de compilar.")
+            message("Informe a chave de teste do servidor.")
             return
         }
         requestInFlight = true
@@ -421,20 +388,17 @@ struct PiriquitoChatView: View {
             "logo_base64": logoJpegBase64
         ]
         do {
-            var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/actions/workflows/\(workflowFile)/dispatches")!)
+            var request = URLRequest(url: URL(string: "https://piriquito-ai.professorakarinygeo.workers.dev/create-app")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 30
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "ref": "main", "inputs": workflowInputs
-            ])
+            request.httpBody = try JSONSerialization.data(withJSONObject: workflowInputs)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 204 {
-                if rememberToken { saveStoredToken(token) }
+            if code == 202 {
                 ownerToken = ""
                 step = .idle
                 submitted = true
@@ -444,16 +408,16 @@ struct PiriquitoChatView: View {
                 step = .authorize
                 let body = String(data: data.prefix(300), encoding: .utf8) ?? ""
                 if code == 401 {
-                    message("Token rejeitado (401). Revogue credenciais antigas e use um token válido.")
+                    message("Chave de teste rejeitada (401). Confira BUILD_ACCESS_KEY no Cloudflare.")
                 } else if code == 403 {
-                    message("Sem permissão (403). O token deve ter acesso a este repositório e Actions: Read and write.")
+                    message("Servidor recusou a autorização (403).")
                 } else {
-                    message("O GitHub respondeu HTTP \(code). \(body)")
+                    message("O servidor respondeu HTTP \(code). \(body)")
                 }
             }
         } catch {
             step = .authorize
-            message("Não foi possível conectar ao GitHub: \(error.localizedDescription)")
+            message("Não foi possível conectar ao servidor: \(error.localizedDescription)")
         }
     }
 }
