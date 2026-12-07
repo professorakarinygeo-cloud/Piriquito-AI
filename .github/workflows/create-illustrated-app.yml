@@ -1,0 +1,51 @@
+name: Piriquito App Creator
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: Nome do aplicativo
+        required: true
+        type: string
+      theme:
+        description: Tema e descrição
+        required: true
+        type: string
+jobs:
+  create:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Generate illustrated app
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          APP_THEME: ${{ inputs.theme }}
+        run: |
+          mkdir -p Generated/Sources
+          python3 - <<'PY'
+          import os,json,uuid
+          from pathlib import Path
+          p=Path("Generated")
+          name=os.environ["APP_NAME"][:80]
+          theme=os.environ["APP_THEME"][:2000]
+          (p/"Sources"/"theme.json").write_text(json.dumps({"name":name,"theme":theme},ensure_ascii=False))
+          spec={"name":"IllustratedApp","targets":{"IllustratedApp":{"type":"application","platform":"iOS","deploymentTarget":"16.0","sources":["Sources"],"settings":{"base":{"PRODUCT_BUNDLE_IDENTIFIER":"com.piriquito.generated."+uuid.uuid4().hex,"GENERATE_INFOPLIST_FILE":"YES","INFOPLIST_KEY_CFBundleDisplayName":name,"INFOPLIST_KEY_UILaunchScreen_Generation":"YES"}}}}}
+          (p/"project.json").write_text(json.dumps(spec))
+          PY
+          cp creator/IllustratedApp.swift Generated/Sources/
+          cd Generated
+          xcodegen generate --spec project.json
+          xcodebuild -project IllustratedApp.xcodeproj -scheme IllustratedApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/IllustratedApp.app Payload/
+          zip -qry IllustratedApp.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IllustratedApp-project-and-IPA
+          path: |
+            Generated/IllustratedApp.ipa
+            Generated/Sources
+            Generated/project.json
+          retention-days: 7
