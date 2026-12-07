@@ -121,13 +121,7 @@ jobs:
           fi
           cp creator/IllustratedApp.swift Generated/Sources/
           cd Generated
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          import yaml
-          spec = json.loads(Path("project.json").read_text(encoding="utf-8"))
-          Path("project.yml").write_text(yaml.safe_dump(spec, allow_unicode=True), encoding="utf-8")
-          PY
+          cp project.json project.yml
           xcodegen generate --spec project.yml
           xcodebuild -project IllustratedApp.xcodeproj -scheme IllustratedApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           mkdir -p Payload
