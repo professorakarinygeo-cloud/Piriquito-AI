@@ -49,12 +49,12 @@ struct ContentView: View {
 
             NavigationStack {
                 VStack(spacing: 16) {
-                    Text("Arte Piriquito").font(.title2.bold())
-                    Text("Desenho procedural offline. Não é geração de imagens por inteligência artificial.")
+                    Text("Piriquito Pixel Engine").font(.title2.bold())
+                    Text("Motor próprio offline: organiza formas, iluminação e pixels. Tem um vocabulário visual limitado.")
                         .font(.caption).multilineTextAlignment(.center)
-                    TextField("Descreva cores ou cenário", text: $prompt)
+                    TextField("Ex.: cobra verde no deserto", text: $prompt)
                         .textFieldStyle(.roundedBorder)
-                    Button("Criar arte ilustrativa") {
+                    Button("Gerar imagem por pixels") {
                         artwork = makeArtwork(seed: prompt)
                     }.buttonStyle(.borderedProminent)
                     if let artwork {
@@ -124,35 +124,64 @@ struct ContentView: View {
     }
 
     private func makeArtwork(seed: String) -> UIImage {
-        let size = CGSize(width: 900, height: 900)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        let hue = CGFloat(seed.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 360 }) / 360
-        return renderer.image { ctx in
-            let cg = ctx.cgContext
-            let colors = [UIColor(hue: hue, saturation: 0.55, brightness: 0.95, alpha: 1).cgColor,
-                          UIColor(hue: (hue + 0.23).truncatingRemainder(dividingBy: 1), saturation: 0.85, brightness: 0.4, alpha: 1).cgColor]
-            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0,1]) {
-                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 900, y: 900), options: [])
-            }
-            for i in 0..<18 {
-                let x = CGFloat((i * 173 + 91) % 900)
-                let y = CGFloat((i * 239 + 53) % 900)
-                let r = CGFloat(35 + (i * 29) % 160)
-                cg.setFillColor(UIColor.white.withAlphaComponent(0.06 + CGFloat(i % 4) * 0.04).cgColor)
-                cg.fillEllipse(in: CGRect(x: x-r/2, y: y-r/2, width: r, height: r))
-            }
-            let title = "PIRIQUITO AI 🐦"
-            let style: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 65, weight: .heavy),
-                .foregroundColor: UIColor.white
-            ]
-            title.draw(at: CGPoint(x: 95, y: 350), withAttributes: style)
-            let description = String(seed.prefix(38))
-            description.draw(at: CGPoint(x: 95, y: 460), withAttributes: [
-                .font: UIFont.systemFont(ofSize: 30, weight: .medium),
-                .foregroundColor: UIColor.white
-            ])
+        let n = 768
+        let prompt = seed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+        let snake = prompt.contains("cobra") || prompt.contains("jiboia") || prompt.contains("snake")
+        let bird = prompt.contains("ave") || prompt.contains("periquito") || prompt.contains("calopsita")
+        let cat = prompt.contains("gato") || prompt.contains("gatinho")
+        let desert = prompt.contains("deserto") || prompt.contains("areia")
+        let night = prompt.contains("noite")
+        let red = prompt.contains("vermelh")
+        let blue = prompt.contains("azul")
+        let green = prompt.contains("verde")
+        let base: SIMD3<Double> = red ? SIMD3(220,65,45) : blue ? SIMD3(50,135,225) : green ? SIMD3(90,170,65) : SIMD3(220,155,65)
+        var state = seed.utf8.reduce(UInt64(12345)) { ($0 &* 31) &+ UInt64($1) }
+        var pixels = [UInt8](repeating: 255, count: n*n*4)
+        func ellipse(_ x: Double,_ y: Double,_ cx: Double,_ cy: Double,_ rx: Double,_ ry: Double) -> Double {
+            let a = (x-cx)/rx, b = (y-cy)/ry
+            return a*a+b*b
         }
+        for j in 0..<n {
+            for i in 0..<n {
+                let x = Double(i)/Double(n), y = Double(j)/Double(n)
+                state = state &* 6364136223846793005 &+ 1
+                let noise = Double((state >> 32) & 255)/255.0 - 0.5
+                let horizon = 0.57 + 0.04*sin(x*12)
+                var color: SIMD3<Double>
+                if y < horizon {
+                    color = night ? SIMD3(18,25,65) + SIMD3(40,35,55)*y : SIMD3(85,155,220) + SIMD3(120,65,20)*y
+                    if ellipse(x,y,0.78,0.19,0.07,0.07)<1 { color = SIMD3(255,235,160) }
+                } else {
+                    color = desert ? SIMD3(215,175,110) : SIMD3(75,135,65)
+                    color += SIMD3(repeating: 18*sin(x*16+y*24))
+                }
+                var d = 2.0
+                if snake {
+                    let center = 0.68 + 0.09*sin(x*17)
+                    if x>0.12 && x<0.86 { d = pow((y-center)/0.045,2) }
+                    d = min(d,ellipse(x,y,0.86,0.68+0.09*sin(0.86*17),0.075,0.055))
+                } else if bird {
+                    d = min(ellipse(x,y,0.48,0.58,0.19,0.23),ellipse(x,y,0.58,0.35,0.13,0.13))
+                } else if cat {
+                    d = min(ellipse(x,y,0.48,0.65,0.20,0.20),ellipse(x,y,0.5,0.39,0.17,0.15))
+                    if y>0.17 && y<0.35 && (abs(x-0.39)<(y-0.17)*0.5 || abs(x-0.61)<(y-0.17)*0.5) { d=0.5 }
+                }
+                if d<1 {
+                    color = base * (0.62+0.38*sqrt(max(0,1-d))) + SIMD3(repeating: 14*sin(x*110)*sin(y*90))
+                }
+                if bird && ellipse(x,y,0.63,0.33,0.019,0.019)<1 { color=SIMD3(12,15,20) }
+                if bird && x>0.68 && x<0.79 && abs(y-0.37)<(0.79-x)*0.45 { color=SIMD3(245,150,35) }
+                if cat && (ellipse(x,y,0.44,0.37,0.025,0.018)<1 || ellipse(x,y,0.56,0.37,0.025,0.018)<1) { color=SIMD3(15,25,18) }
+                if snake && ellipse(x,y,0.88,0.68+0.09*sin(0.86*17)-0.018,0.012,0.012)<1 { color=SIMD3(12,15,10) }
+                color += SIMD3(repeating: noise*12)
+                let k=(j*n+i)*4
+                for channel in 0..<3 { pixels[k+channel]=UInt8(max(0,min(255,color[channel]))) }
+            }
+        }
+        let data = Data(pixels)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let image = CGImage(width:n,height:n,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:n*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipLast.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else { return UIImage() }
+        return UIImage(cgImage:image)
     }
 }
 
