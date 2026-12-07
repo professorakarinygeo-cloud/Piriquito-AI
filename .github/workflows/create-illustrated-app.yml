@@ -7,8 +7,32 @@ on:
         required: true
         type: string
       theme:
-        description: Tema e descrição
+        description: Objetivo do aplicativo
         required: true
+        type: string
+      features:
+        description: Funcoes solicitadas
+        required: false
+        type: string
+      screens:
+        description: Telas
+        required: false
+        type: string
+      appearance:
+        description: Estilo visual
+        required: false
+        type: string
+      colors:
+        description: Cores
+        required: false
+        type: string
+      accounts:
+        description: Login e contas
+        required: false
+        type: string
+      logo_base64:
+        description: Foto da logo codificada em base64 JPEG (ate 38 KB)
+        required: false
         type: string
 jobs:
   create:
@@ -17,31 +41,87 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - name: Generate illustrated app
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build project from chat requirements
         env:
           APP_NAME: ${{ inputs.app_name }}
           APP_THEME: ${{ inputs.theme }}
+          APP_FEATURES: ${{ inputs.features }}
+          APP_SCREENS: ${{ inputs.screens }}
+          APP_APPEARANCE: ${{ inputs.appearance }}
+          APP_COLORS: ${{ inputs.colors }}
+          APP_ACCOUNTS: ${{ inputs.accounts }}
+          APP_LOGO_BASE64: ${{ inputs.logo_base64 }}
         run: |
+          set -euo pipefail
           mkdir -p Generated/Sources
           python3 - <<'PY'
-          import os,json,uuid
+          import os, json, uuid, base64
           from pathlib import Path
-          p=Path("Generated")
-          name=os.environ["APP_NAME"][:80]
-          theme=os.environ["APP_THEME"][:2000]
-          (p/"Sources"/"theme.json").write_text(json.dumps({"name":name,"theme":theme},ensure_ascii=False))
-          spec={"name":"IllustratedApp","targets":{"IllustratedApp":{"type":"application","platform":"iOS","deploymentTarget":"16.0","sources":["Sources"],"settings":{"base":{"PRODUCT_BUNDLE_IDENTIFIER":"com.piriquito.generated."+uuid.uuid4().hex,"GENERATE_INFOPLIST_FILE":"YES","INFOPLIST_KEY_CFBundleDisplayName":name,"INFOPLIST_KEY_UILaunchScreen_Generation":"YES"}}}}}
-          (p/"project.json").write_text(json.dumps(spec))
+          p = Path("Generated")
+          name = os.environ["APP_NAME"][:80]
+          metadata = {
+              "name": name,
+              "theme": os.environ["APP_THEME"][:1500],
+              "features": os.environ.get("APP_FEATURES", "")[:1500],
+              "screens": os.environ.get("APP_SCREENS", "")[:1200],
+              "appearance": os.environ.get("APP_APPEARANCE", "")[:800],
+              "colors": os.environ.get("APP_COLORS", "")[:500],
+              "accounts": os.environ.get("APP_ACCOUNTS", "")[:500]
+          }
+          (p / "Sources" / "theme.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+          logo = os.environ.get("APP_LOGO_BASE64", "")
+          if logo and len(logo) < 56000:
+              try:
+                  contents = base64.b64decode(logo, validate=True)
+                  if 0 < len(contents) <= 38000 and contents.startswith(bytes.fromhex("ffd8ff")):
+                      (p / "Sources" / "Logo.jpg").write_bytes(contents)
+              except (ValueError, base64.binascii.Error):
+                  pass
+          project = {
+              "name": "IllustratedApp",
+              "targets": {
+                  "IllustratedApp": {
+                      "type": "application",
+                      "platform": "iOS",
+                      "deploymentTarget": "16.0",
+                      "sources": ["Sources"],
+                      "settings": {
+                          "base": {
+                              "PRODUCT_BUNDLE_IDENTIFIER": "com.piriquito.generated." + uuid.uuid4().hex,
+                              "GENERATE_INFOPLIST_FILE": "YES",
+                              "INFOPLIST_KEY_CFBundleDisplayName": name,
+                              "INFOPLIST_KEY_UILaunchScreen_Generation": "YES",
+                              "CODE_SIGNING_ALLOWED": "NO"
+                          }
+                      }
+                  }
+              }
+          }
+          if (p / "Sources" / "Logo.jpg").exists():
+              project["targets"]["IllustratedApp"]["settings"]["base"]["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
+          (p / "project.json").write_text(json.dumps(project, ensure_ascii=False, indent=2), encoding="utf-8")
           PY
+          if [ -f Generated/Sources/Logo.jpg ]; then
+            icon_dir="Generated/Sources/Assets.xcassets/AppIcon.appiconset"
+            mkdir -p "$icon_dir"
+            sips -s format png -z 1024 1024 Generated/Sources/Logo.jpg --out "$icon_dir/AppIcon.png" >/dev/null
+            cat > "$icon_dir/Contents.json" <<'JSON'
+          {
+            "images": [{"filename": "AppIcon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+            "info": {"author": "xcode", "version": 1}
+          }
+          JSON
+          fi
           cp creator/IllustratedApp.swift Generated/Sources/
           cd Generated
           python3 - <<'PY'
           import json
           from pathlib import Path
-          p=Path('project.json')
-          spec=json.loads(p.read_text())
-          p.with_name('project.yml').write_text(__import__('yaml').safe_dump(spec,allow_unicode=True))
+          import yaml
+          spec = json.loads(Path("project.json").read_text(encoding="utf-8"))
+          Path("project.yml").write_text(yaml.safe_dump(spec, allow_unicode=True), encoding="utf-8")
           PY
           xcodegen generate --spec project.yml
           xcodebuild -project IllustratedApp.xcodeproj -scheme IllustratedApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
