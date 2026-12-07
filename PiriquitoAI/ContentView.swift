@@ -392,11 +392,11 @@ struct AppCreatorView: View {
                 Section("Seu aplicativo ilustrado") {
                     TextField("Nome do aplicativo",text:$name)
                     TextField("Tema e descrição",text:$theme,axis:.vertical)
-                    Button("Copiar pedido e abrir GitHub") {
+                    Button("Preparar aplicativo no GitHub") {
                         UIPasteboard.general.string = name + "\n" + theme
                         openURL(workflow)
                     }.disabled(name.isEmpty || theme.isEmpty)
-                    Text("Entre no GitHub com acesso ao repositório, toque em Run workflow e preencha app_name e theme. Aguarde a compilação e baixe o artefato ZIP.")
+                    Text("A geração acontece no GitHub Actions. O segredo PIRIQUITO_TOKEN permanece no GitHub e não é incorporado ao IPA. Para iniciar, abra o fluxo com uma conta autorizada e preencha app_name e theme.")
                 }
                 Section("Arquivos") {
                     Link("Ver compilações e baixar ZIP",destination:workflow)
