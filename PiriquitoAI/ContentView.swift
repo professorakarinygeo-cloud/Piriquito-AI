@@ -3,6 +3,8 @@ import WebKit
 import Photos
 import UIKit
 import JavaScriptCore
+import Security
+import CryptoKit
 
 struct ChatEntry: Identifiable {
     let id = UUID()
@@ -13,6 +15,7 @@ struct ChatEntry: Identifiable {
 struct ContentView: View {
     @AppStorage("piriquitoWebURL") private var webURL = ""
     @State private var prompt = ""
+    @State private var realistic = false
     @State private var messages = [ChatEntry(text: "Olá! 🐦 Sou a versão local do Piriquito AI para iPhone. Posso conversar com respostas básicas e criar uma arte ilustrativa. Para usar seu site original, abra a aba Site.", isUser: false)]
     @State private var artwork: UIImage?
     @State private var referenceStatus = ""
@@ -58,6 +61,7 @@ struct ContentView: View {
                     Text("Motor próprio offline: organiza formas, iluminação e pixels. Tem um vocabulário visual limitado.")
                         .font(.caption).multilineTextAlignment(.center)
                     Toggle("Modo detalhado (experimental)", isOn: $realistic)
+                    Toggle("Modo realista experimental", isOn: $realistic)
                     TextField("Ex.: cobra verde no deserto", text: $prompt)
                         .textFieldStyle(.roundedBorder)
                     Button(generating ? "Analisando referências…" : "Gerar imagem por pixels") {
@@ -115,6 +119,7 @@ struct ContentView: View {
                 }.padding(.top)
                 .navigationTitle("Site Piriquito AI")
             }.tabItem { Label("Site", systemImage: "globe") }
+            LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
     }
@@ -178,7 +183,7 @@ struct ContentView: View {
     }
 
     private func makeArtwork(seed: String, palette: SIMD3<Double>? = nil, detailed: Bool = true) -> UIImage {
-        let n = 1024
+        let n = realistic ? 1536 : 1024
         let prompt = seed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
         let snake = prompt.contains("cobra") || prompt.contains("jiboia") || prompt.contains("snake")
         let bird = prompt.contains("ave") || prompt.contains("periquito") || prompt.contains("calopsita")
@@ -204,7 +209,7 @@ struct ContentView: View {
           return a;
         }
         """)
-        let textureSize = 256
+        let textureSize = realistic ? 512 : 256
         let texture = js?.objectForKeyedSubscript("texture")?.call(withArguments:[textureSize])?.toArray() as? [NSNumber] ?? []
         var state = seed.utf8.reduce(UInt64(12345)) { ($0 &* 31) &+ UInt64($1) }
         var pixels = [UInt8](repeating: 255, count: n*n*4)
@@ -244,7 +249,7 @@ struct ContentView: View {
                     let index = ty*textureSize+tx
                     let detail = index < texture.count ? (texture[index].doubleValue-128)*0.55 : 0
                     let lighting = detailed ? 0.32+0.68*sqrt(max(0,1-d)) : 0.62+0.38*sqrt(max(0,1-d))
-                    color = base * lighting + SIMD3(repeating: detail + 9*sin(x*220)*sin(y*180))
+                    color = base * lighting + SIMD3(repeating: detail + highlight + 9*sin(x*220)*sin(y*180))
                     if snake && detailed {
                         let row = floor(y*160)
                         let u = (x*190+row*0.5).truncatingRemainder(dividingBy:1)-0.5
@@ -279,5 +284,63 @@ struct WebPage: UIViewRepresentable {
     }
     func updateUIView(_ view: WKWebView, context: Context) {
         if view.url != url { view.load(URLRequest(url: url)) }
+    }
+}
+
+struct LocalAccountView: View {
+    @State private var email = ""
+    @State private var password = ""
+    @State private var creating = false
+    @State private var active = ""
+    @State private var status = ""
+    private func query(_ account: String) -> [String: Any] {
+        [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"PiriquitoAI.LocalAccounts", kSecAttrAccount as String:account]
+    }
+    private func digest(_ password: String, salt: Data) -> Data {
+        var data = salt + Data(password.utf8)
+        for _ in 0..<20000 { data = Data(SHA256.hash(data:data)) }
+        return data
+    }
+    private func submit() {
+        let account = email.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard account.contains("@"), password.count >= 8 else { status = "Informe e-mail e senha de pelo menos 8 caracteres."; return }
+        var q = query(account)
+        if creating {
+            var salt = Data(count:32)
+            let result = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!) }
+            guard result == errSecSuccess else { status = "Erro ao criar conta."; return }
+            q[kSecValueData as String] = salt + digest(password,salt:salt)
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard SecItemAdd(q as CFDictionary,nil) == errSecSuccess else { status = "Conta existente ou erro de armazenamento."; return }
+        } else {
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            guard SecItemCopyMatching(q as CFDictionary,&item) == errSecSuccess, let stored = item as? Data, stored.count == 64, digest(password,salt:Data(stored.prefix(32))) == Data(stored.suffix(32)) else { status = "E-mail ou senha incorretos."; return }
+        }
+        active = account
+        password = ""
+        status = ""
+    }
+    var body: some View {
+        NavigationStack {
+            Form {
+                if active.isEmpty {
+                    Section("Conta local neste iPhone") {
+                        TextField("E-mail",text:$email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("Senha",text:$password)
+                        Button(creating ? "Criar conta" : "Entrar",action:submit)
+                        Button(creating ? "Já tenho conta" : "Criar nova conta") { creating.toggle(); status = "" }
+                        Text(status).font(.caption)
+                    }
+                    Text("Sem verificação de e-mail, recuperação de senha ou sincronização.").font(.caption)
+                } else {
+                    Section("Meu perfil") {
+                        Text(active)
+                        Button("Sair") { active = ""; password = "" }
+                    }
+                }
+            }.navigationTitle("Piriquito Conta")
+        }
     }
 }
