@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import Photos
 import UIKit
+import JavaScriptCore
 
 struct ChatEntry: Identifiable {
     let id = UUID()
@@ -52,7 +53,7 @@ struct ContentView: View {
 
             NavigationStack {
                 VStack(spacing: 16) {
-                    Text("Piriquito Pixel Engine").font(.title2.bold())
+                    Text("Piriquito Pixel Engine 2.0").font(.title2.bold())
                     Text("Motor próprio offline: organiza formas, iluminação e pixels. Tem um vocabulário visual limitado.")
                         .font(.caption).multilineTextAlignment(.center)
                     TextField("Ex.: cobra verde no deserto", text: $prompt)
@@ -175,7 +176,7 @@ struct ContentView: View {
     }
 
     private func makeArtwork(seed: String, palette: SIMD3<Double>? = nil) -> UIImage {
-        let n = 768
+        let n = 1024
         let prompt = seed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
         let snake = prompt.contains("cobra") || prompt.contains("jiboia") || prompt.contains("snake")
         let bird = prompt.contains("ave") || prompt.contains("periquito") || prompt.contains("calopsita")
@@ -186,6 +187,23 @@ struct ContentView: View {
         let blue = prompt.contains("azul")
         let green = prompt.contains("verde")
         let base: SIMD3<Double> = palette ?? (red ? SIMD3(220,65,45) : blue ? SIMD3(50,135,225) : green ? SIMD3(90,170,65) : SIMD3(220,155,65))
+        let js = JSContext()
+        js?.evaluateScript("""
+        function texture(n) {
+          let a = [];
+          for(let y=0;y<n;y++) for(let x=0;x<n;x++){
+            let u=x/n,v=y/n;
+            let row=Math.floor(v*85);
+            let p=(u*100+(row%2)*0.5)%1-0.5;
+            let q=(v*85)%1-0.5;
+            let scale=Math.sqrt(p*p+q*q);
+            a.push(Math.round(128+45*Math.cos(scale*5)+18*Math.sin(u*340+v*120)));
+          }
+          return a;
+        }
+        """)
+        let textureSize = 256
+        let texture = js?.objectForKeyedSubscript("texture")?.call(withArguments:[textureSize])?.toArray() as? [NSNumber] ?? []
         var state = seed.utf8.reduce(UInt64(12345)) { ($0 &* 31) &+ UInt64($1) }
         var pixels = [UInt8](repeating: 255, count: n*n*4)
         func ellipse(_ x: Double,_ y: Double,_ cx: Double,_ cy: Double,_ rx: Double,_ ry: Double) -> Double {
@@ -204,7 +222,8 @@ struct ContentView: View {
                     if ellipse(x,y,0.78,0.19,0.07,0.07)<1 { color = SIMD3(255,235,160) }
                 } else {
                     color = desert ? SIMD3(215,175,110) : SIMD3(75,135,65)
-                    color += SIMD3(repeating: 18*sin(x*16+y*24))
+                    color += SIMD3(repeating: 18*sin(x*16+y*24) + 7*sin(x*370+y*210) + noise*16)
+                    if snake && x>0.12 && x<0.9 { let shadow = abs(y-(0.70+0.09*sin(x*17))); color *= 1-0.28*exp(-shadow*shadow/0.0018) }
                 }
                 var d = 2.0
                 if snake {
@@ -218,7 +237,13 @@ struct ContentView: View {
                     if y>0.17 && y<0.35 && (abs(x-0.39)<(y-0.17)*0.5 || abs(x-0.61)<(y-0.17)*0.5) { d=0.5 }
                 }
                 if d<1 {
-                    color = base * (0.62+0.38*sqrt(max(0,1-d))) + SIMD3(repeating: 14*sin(x*110)*sin(y*90))
+                    let tx = min(textureSize-1, i*textureSize/n)
+                    let ty = min(textureSize-1, j*textureSize/n)
+                    let index = ty*textureSize+tx
+                    let detail = index < texture.count ? (texture[index].doubleValue-128)*0.55 : 0
+                    let lighting = 0.42+0.58*sqrt(max(0,1-d))
+                    color = base * lighting + SIMD3(repeating: detail + 9*sin(x*220)*sin(y*180))
+                    if snake { color += SIMD3(repeating: 15*sin(x*48)) }
                 }
                 if bird && ellipse(x,y,0.63,0.33,0.019,0.019)<1 { color=SIMD3(12,15,20) }
                 if bird && x>0.68 && x<0.79 && abs(y-0.37)<(0.79-x)*0.45 { color=SIMD3(245,150,35) }
