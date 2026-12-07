@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var referenceStatus = ""
     @State private var referenceLink: URL?
     @State private var generating = false
+    @State private var realistic = true
     @State private var alertText = ""
     @State private var showAlert = false
 
@@ -56,6 +57,7 @@ struct ContentView: View {
                     Text("Piriquito Pixel Engine 2.0").font(.title2.bold())
                     Text("Motor próprio offline: organiza formas, iluminação e pixels. Tem um vocabulário visual limitado.")
                         .font(.caption).multilineTextAlignment(.center)
+                    Toggle("Modo detalhado (experimental)", isOn: $realistic)
                     TextField("Ex.: cobra verde no deserto", text: $prompt)
                         .textFieldStyle(.roundedBorder)
                     Button(generating ? "Analisando referências…" : "Gerar imagem por pixels") {
@@ -66,7 +68,7 @@ struct ContentView: View {
                             let reference = await commonsPalette(request)
                             referenceLink = reference?.1
                             referenceStatus = reference == nil ? "Sem referência disponível; usando cores locais." : "Paleta extraída de uma referência Wikimedia Commons."
-                            artwork = makeArtwork(seed: request, palette: reference?.0)
+                            artwork = makeArtwork(seed: request, palette: reference?.0, detailed: realistic)
                             generating = false
                         }
                     }.buttonStyle(.borderedProminent).disabled(generating)
@@ -175,7 +177,7 @@ struct ContentView: View {
         return nil
     }
 
-    private func makeArtwork(seed: String, palette: SIMD3<Double>? = nil) -> UIImage {
+    private func makeArtwork(seed: String, palette: SIMD3<Double>? = nil, detailed: Bool = true) -> UIImage {
         let n = 1024
         let prompt = seed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
         let snake = prompt.contains("cobra") || prompt.contains("jiboia") || prompt.contains("snake")
@@ -241,15 +243,22 @@ struct ContentView: View {
                     let ty = min(textureSize-1, j*textureSize/n)
                     let index = ty*textureSize+tx
                     let detail = index < texture.count ? (texture[index].doubleValue-128)*0.55 : 0
-                    let lighting = 0.42+0.58*sqrt(max(0,1-d))
+                    let lighting = detailed ? 0.32+0.68*sqrt(max(0,1-d)) : 0.62+0.38*sqrt(max(0,1-d))
                     color = base * lighting + SIMD3(repeating: detail + 9*sin(x*220)*sin(y*180))
-                    if snake { color += SIMD3(repeating: 15*sin(x*48)) }
+                    if snake && detailed {
+                        let row = floor(y*160)
+                        let u = (x*190+row*0.5).truncatingRemainder(dividingBy:1)-0.5
+                        let v = (y*160).truncatingRemainder(dividingBy:1)-0.5
+                        let edge = abs(u)+abs(v)*0.65
+                        let highlight = 32*exp(-((u+0.15)*(u+0.15)+v*v)*22)
+                        color += SIMD3(repeating: highlight - (edge>0.47 ? 24 : 0) + 18*sin(x*48))
+                    }
                 }
                 if bird && ellipse(x,y,0.63,0.33,0.019,0.019)<1 { color=SIMD3(12,15,20) }
                 if bird && x>0.68 && x<0.79 && abs(y-0.37)<(0.79-x)*0.45 { color=SIMD3(245,150,35) }
                 if cat && (ellipse(x,y,0.44,0.37,0.025,0.018)<1 || ellipse(x,y,0.56,0.37,0.025,0.018)<1) { color=SIMD3(15,25,18) }
                 if snake && ellipse(x,y,0.88,0.68+0.09*sin(0.86*17)-0.018,0.012,0.012)<1 { color=SIMD3(12,15,10) }
-                color += SIMD3(repeating: noise*12)
+                color += SIMD3(repeating: noise*(detailed ? 18 : 5))
                 let k=(j*n+i)*4
                 for channel in 0..<3 { pixels[k+channel]=UInt8(max(0,min(255,color[channel]))) }
             }
