@@ -93,8 +93,7 @@ struct ContentView: View {
                        url.host != nil {
                         WebPage(url: url)
                     } else {
-                        ContentUnavailableView("Conecte seu site", systemImage: "globe",
-                            description: Text("Cole aqui o link HTTPS público do seu Piriquito AI original."))
+                        VStack(spacing: 12) { Image(systemName: "globe").font(.largeTitle); Text("Conecte seu site").font(.headline); Text("Cole aqui o link HTTPS público do seu Piriquito AI original.").multilineTextAlignment(.center) }.padding()
                     }
                 }.padding(.top)
                 .navigationTitle("Site Piriquito AI")
