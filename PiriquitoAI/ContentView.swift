@@ -381,28 +381,112 @@ struct LocalAccountView: View {
     }
 }
 
+struct GitHubRun: Decodable, Identifiable {
+    let id: Int
+    let status: String
+    let conclusion: String?
+    let html_url: URL
+}
+
+struct GitHubRunsResponse: Decodable {
+    let workflow_runs: [GitHubRun]
+}
+
 struct AppCreatorView: View {
     @State private var name = ""
     @State private var theme = ""
+    @State private var githubToken = ""
+    @State private var running = false
+    @State private var status = ""
+    @State private var latestRun: GitHubRun?
     @Environment(\.openURL) private var openURL
-    let workflow = URL(string:"https://github.com/professorakarinygeo-cloud/Piriquito-AI/actions/workflows/create-illustrated-app.yml")!
+    private let repo = "professorakarinygeo-cloud/Piriquito-AI"
+    private let workflowName = "create-illustrated-app.yml"
+    private var workflow: URL {
+        URL(string: "https://github.com/\(repo)/actions/workflows/\(workflowName)")!
+    }
+
+    private func apiRequest(path: String, method: String = "GET", body: Data? = nil) -> URLRequest {
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/\(path)")!)
+        request.httpMethod = method
+        request.timeoutInterval = 25
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("PiriquitoAI-iOS-AppCreator", forHTTPHeaderField: "User-Agent")
+        request.setValue("Bearer \(githubToken)", forHTTPHeaderField: "Authorization")
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        request.httpBody = body
+        return request
+    }
+
+    @MainActor private func startBuild() async {
+        let token = githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !theme.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            status = "Informe o nome, a descrição e um token GitHub válido."
+            return
+        }
+        running = true
+        defer { running = false }
+        do {
+            let payload: [String: Any] = [
+                "ref": "main",
+                "inputs": [
+                    "app_name": String(name.prefix(80)),
+                    "theme": String(theme.prefix(2000))
+                ]
+            ]
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let request = apiRequest(path: "actions/workflows/\(workflowName)/dispatches", method: "POST", body: body)
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                status = "Resposta inválida do GitHub."
+                return
+            }
+            if http.statusCode == 204 {
+                status = "Solicitação enviada ao GitHub! Abra a execução mais recente para acompanhar e baixar o ZIP."
+                githubToken = ""
+                latestRun = nil
+                openURL(workflow)
+            } else if http.statusCode == 401 {
+                status = "Token inválido ou expirado. Gere um novo token com acesso ao repositório."
+            } else if http.statusCode == 403 {
+                status = "Permissão negada. Para iniciar Actions, o token precisa de Actions: Read and write neste repositório."
+            } else {
+                status = "GitHub respondeu HTTP \(http.statusCode). Confira Actions e as permissões."
+            }
+        } catch {
+            status = "Falha de conexão: \(error.localizedDescription)"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("Seu aplicativo ilustrado") {
-                    TextField("Nome do aplicativo",text:$name)
-                    TextField("Tema e descrição",text:$theme,axis:.vertical)
-                    Button("Preparar aplicativo no GitHub") {
-                        UIPasteboard.general.string = name + "\n" + theme
-                        openURL(workflow)
-                    }.disabled(name.isEmpty || theme.isEmpty)
-                    Text("A geração acontece no GitHub Actions. O segredo PIRIQUITO_TOKEN permanece no GitHub e não é incorporado ao IPA. Para iniciar, abra o fluxo com uma conta autorizada e preencha app_name e theme.")
+                    TextField("Nome do aplicativo", text: $name)
+                    TextField("Tema e descrição", text: $theme, axis: .vertical)
+                    SecureField("Token GitHub (não é salvo)", text: $githubToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button(running ? "Enviando ao GitHub…" : "Criar aplicativo IPA") {
+                        Task { await startBuild() }
+                    }
+                    .disabled(running || name.isEmpty || theme.isEmpty || githubToken.isEmpty)
+                    if running { ProgressView("Solicitando compilação…") }
+                    if !status.isEmpty { Text(status).font(.caption) }
                 }
-                Section("Arquivos") {
-                    Link("Ver compilações e baixar ZIP",destination:workflow)
-                    Text("O ZIP inclui IPA sem assinatura e código-fonte. O aplicativo usa um modelo de galeria com ilustrações vetoriais simples.")
+                Section("Compilações e downloads") {
+                    Link("Abrir GitHub Actions", destination: workflow)
+                    Text("Quando o workflow terminar, abra a execução e baixe o arquivo IllustratedApp-project-and-IPA em Artifacts.")
+                    Text("O IPA é gerado sem assinatura. Para instalar no iPhone será necessário assiná-lo e ter provisionamento válido.")
                 }
-            }.navigationTitle("App Creator")
+                Section("Privacidade") {
+                    Text("Um secret salvo no GitHub Actions é usado apenas pelos workflows: ele não pode ser lido pelo aplicativo no iPhone. Este campo envia o token diretamente à API do GitHub, somente ao tocar no botão, sem gravá-lo no app.")
+                    Text("Use um token novo com acesso apenas a este repositório e permissão Actions: Read and write. Não compartilhe o token e revogue os antigos.")
+                }
+            }
+            .navigationTitle("Criar app")
         }
     }
 }
