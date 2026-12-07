@@ -36,7 +36,14 @@ jobs:
           PY
           cp creator/IllustratedApp.swift Generated/Sources/
           cd Generated
-          xcodegen generate --spec project.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('project.json')
+          spec=json.loads(p.read_text())
+          p.with_name('project.yml').write_text(__import__('yaml').safe_dump(spec,allow_unicode=True))
+          PY
+          xcodegen generate --spec project.yml
           xcodebuild -project IllustratedApp.xcodeproj -scheme IllustratedApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/IllustratedApp.app Payload/
@@ -48,4 +55,5 @@ jobs:
             Generated/IllustratedApp.ipa
             Generated/Sources
             Generated/project.json
+            Generated/project.yml
           retention-days: 7
