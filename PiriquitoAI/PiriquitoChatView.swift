@@ -218,7 +218,10 @@ struct PiriquitoChatView: View {
             if startsAppRequest(value) {
                 beginWizard(value)
             } else {
-                message("Recebi: \(value). Posso ajudar a planejar um aplicativo. Diga «Crie um aplicativo…» para começar. Este chat local ainda não tem um modelo de linguagem geral.")
+                Task {
+                    let researched = await researchAnswer(value)
+                    message(researched ?? "Recebi: \(value). Posso ajudar a planejar um aplicativo. Diga «Crie um aplicativo…» para começar. Este chat local ainda não tem um modelo de linguagem geral.")
+                }
             }
             return
         }
@@ -329,6 +332,46 @@ struct PiriquitoChatView: View {
         } catch {
             message("Erro ao carregar a foto: \(error.localizedDescription)")
         }
+    }
+
+    private func researchAnswer(_ question: String) async -> String? {
+        let cleaned = question.replacingOccurrences(
+            of: "^(pesquise|o que é|quem é|me fale sobre|explique)\\s+",
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        ).trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+        guard cleaned.count > 2, cleaned.count < 300 else { return nil }
+        var components = URLComponents(string: "https://pt.wikipedia.org/w/api.php")!
+        components.queryItems = [
+            URLQueryItem(name: "action", value: "query"),
+            URLQueryItem(name: "generator", value: "search"),
+            URLQueryItem(name: "gsrsearch", value: cleaned),
+            URLQueryItem(name: "gsrlimit", value: "2"),
+            URLQueryItem(name: "prop", value: "extracts|info"),
+            URLQueryItem(name: "exintro", value: "1"),
+            URLQueryItem(name: "explaintext", value: "1"),
+            URLQueryItem(name: "exsentences", value: "4"),
+            URLQueryItem(name: "inprop", value: "url"),
+            URLQueryItem(name: "format", value: "json")
+        ]
+        guard let url = components.url else { return nil }
+        do {
+            var request = URLRequest(url: url, timeoutInterval: 15)
+            request.setValue("PiriquitoAI/4.0 (Wikipedia research)", forHTTPHeaderField: "User-Agent")
+            let (data, _) = try await URLSession.shared.data(for: request)
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let query = root["query"] as? [String: Any],
+                  let pages = query["pages"] as? [String: Any] else { return nil }
+            let sorted = pages.values.compactMap { $0 as? [String: Any] }
+                .sorted { ($0["index"] as? Int ?? 99) < ($1["index"] as? Int ?? 99) }
+            let texts = sorted.compactMap { page -> String? in
+                guard let title = page["title"] as? String,
+                      let body = page["extract"] as? String, !body.isEmpty,
+                      let source = page["fullurl"] as? String else { return nil }
+                return "\(title): \(body.prefix(900))\nFonte: \(source)"
+            }
+            return texts.isEmpty ? nil : "Informações da Wikipédia (CC BY-SA):\n\n" + texts.joined(separator: "\n\n")
+        } catch { return nil }
     }
 
     private func credentialQuery() -> [String: Any] {
