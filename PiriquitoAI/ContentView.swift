@@ -15,7 +15,6 @@ struct ChatEntry: Identifiable {
 struct ContentView: View {
     @AppStorage("piriquitoWebURL") private var webURL = ""
     @State private var prompt = ""
-    @State private var realistic = false
     @State private var messages = [ChatEntry(text: "Olá! 🐦 Sou a versão local do Piriquito AI para iPhone. Posso conversar com respostas básicas e criar uma arte ilustrativa. Para usar seu site original, abra a aba Site.", isUser: false)]
     @State private var artwork: UIImage?
     @State private var referenceStatus = ""
@@ -57,10 +56,9 @@ struct ContentView: View {
 
             NavigationStack {
                 VStack(spacing: 16) {
-                    Text("Piriquito Pixel Engine 2.0").font(.title2.bold())
+                    Text("Piriquito Pixel Engine 3.0").font(.title2.bold())
                     Text("Motor próprio offline: organiza formas, iluminação e pixels. Tem um vocabulário visual limitado.")
                         .font(.caption).multilineTextAlignment(.center)
-                    Toggle("Modo detalhado (experimental)", isOn: $realistic)
                     Toggle("Modo realista experimental", isOn: $realistic)
                     TextField("Ex.: cobra verde no deserto", text: $prompt)
                         .textFieldStyle(.roundedBorder)
@@ -183,7 +181,7 @@ struct ContentView: View {
     }
 
     private func makeArtwork(seed: String, palette: SIMD3<Double>? = nil, detailed: Bool = true) -> UIImage {
-        let n = realistic ? 1536 : 1024
+        let n = detailed ? 1536 : 1024
         let prompt = seed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
         let snake = prompt.contains("cobra") || prompt.contains("jiboia") || prompt.contains("snake")
         let bird = prompt.contains("ave") || prompt.contains("periquito") || prompt.contains("calopsita")
@@ -209,7 +207,7 @@ struct ContentView: View {
           return a;
         }
         """)
-        let textureSize = realistic ? 512 : 256
+        let textureSize = detailed ? 512 : 256
         let texture = js?.objectForKeyedSubscript("texture")?.call(withArguments:[textureSize])?.toArray() as? [NSNumber] ?? []
         var state = seed.utf8.reduce(UInt64(12345)) { ($0 &* 31) &+ UInt64($1) }
         var pixels = [UInt8](repeating: 255, count: n*n*4)
@@ -249,7 +247,9 @@ struct ContentView: View {
                     let index = ty*textureSize+tx
                     let detail = index < texture.count ? (texture[index].doubleValue-128)*0.55 : 0
                     let lighting = detailed ? 0.32+0.68*sqrt(max(0,1-d)) : 0.62+0.38*sqrt(max(0,1-d))
-                    color = base * lighting + SIMD3(repeating: detail + highlight + 9*sin(x*220)*sin(y*180))
+                    let shine: Double = detailed ? 36 * pow(max(0, 1-d), 5) : 0
+                    let grain: Double = 9 * sin(x*220) * sin(y*180)
+                    color = base * lighting + SIMD3<Double>(repeating: detail + shine + grain)
                     if snake && detailed {
                         let row = floor(y*160)
                         let u = (x*190+row*0.5).truncatingRemainder(dividingBy:1)-0.5
@@ -307,7 +307,10 @@ struct LocalAccountView: View {
         var q = query(account)
         if creating {
             var salt = Data(count:32)
-            let result = salt.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!) }
+            let result = salt.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Int32 in
+                guard let address = buffer.baseAddress else { return errSecParam }
+                return SecRandomCopyBytes(kSecRandomDefault, 32, address)
+            }
             guard result == errSecSuccess else { status = "Erro ao criar conta."; return }
             q[kSecValueData as String] = salt + digest(password,salt:salt)
             q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
