@@ -1,0 +1,26 @@
+name: Build Piriquito AI IPA
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native app
+        run: |
+          mkdir -p Payload/PiriquitoAI.app
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios16.0 -sdk "$SDK" ios/PiriquitoAI.swift -o Payload/PiriquitoAI.app/PiriquitoAI
+          cp ios/Info.plist Payload/PiriquitoAI.app/Info.plist
+          zip -qr PiriquitoAI.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PiriquitoAI
+          path: PiriquitoAI.ipa
