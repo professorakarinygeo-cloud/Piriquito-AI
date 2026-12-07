@@ -1,5 +1,10 @@
 name: Piriquito App Creator
 on:
+  push:
+    branches: [main]
+    paths:
+      - "creator/**"
+      - ".github/workflows/create-illustrated-app.yml"
   workflow_dispatch:
     inputs:
       app_name:
@@ -45,8 +50,8 @@ jobs:
         run: brew install xcodegen
       - name: Build project from chat requirements
         env:
-          APP_NAME: ${{ inputs.app_name }}
-          APP_THEME: ${{ inputs.theme }}
+          APP_NAME: ${{ inputs.app_name || 'Piriquito Teste' }}
+          APP_THEME: ${{ inputs.theme || 'Calopsitas e galeria' }}
           APP_FEATURES: ${{ inputs.features }}
           APP_SCREENS: ${{ inputs.screens }}
           APP_APPEARANCE: ${{ inputs.appearance }}
