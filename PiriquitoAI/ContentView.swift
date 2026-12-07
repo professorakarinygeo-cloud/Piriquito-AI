@@ -117,6 +117,7 @@ struct ContentView: View {
                 }.padding(.top)
                 .navigationTitle("Site Piriquito AI")
             }.tabItem { Label("Site", systemImage: "globe") }
+            AppCreatorView().tabItem { Label("Criar app", systemImage: "hammer") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
@@ -376,6 +377,32 @@ struct LocalAccountView: View {
                     }
                 }
             }.navigationTitle("Piriquito Conta")
+        }
+    }
+}
+
+struct AppCreatorView: View {
+    @State private var name = ""
+    @State private var theme = ""
+    @Environment(\.openURL) private var openURL
+    let workflow = URL(string:"https://github.com/professorakarinygeo-cloud/Piriquito-AI/actions/workflows/create-illustrated-app.yml")!
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Seu aplicativo ilustrado") {
+                    TextField("Nome do aplicativo",text:$name)
+                    TextField("Tema e descrição",text:$theme,axis:.vertical)
+                    Button("Copiar pedido e abrir GitHub") {
+                        UIPasteboard.general.string = name + "\n" + theme
+                        openURL(workflow)
+                    }.disabled(name.isEmpty || theme.isEmpty)
+                    Text("Entre no GitHub com acesso ao repositório, toque em Run workflow e preencha app_name e theme. Aguarde a compilação e baixe o artefato ZIP.")
+                }
+                Section("Arquivos") {
+                    Link("Ver compilações e baixar ZIP",destination:workflow)
+                    Text("O ZIP inclui IPA sem assinatura e código-fonte. O aplicativo usa um modelo de galeria com ilustrações vetoriais simples.")
+                }
+            }.navigationTitle("App Creator")
         }
     }
 }
