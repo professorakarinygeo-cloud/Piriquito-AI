@@ -14,6 +14,9 @@ struct ContentView: View {
     @State private var prompt = ""
     @State private var messages = [ChatEntry(text: "Olá! 🐦 Sou a versão local do Piriquito AI para iPhone. Posso conversar com respostas básicas e criar uma arte ilustrativa. Para usar seu site original, abra a aba Site.", isUser: false)]
     @State private var artwork: UIImage?
+    @State private var referenceStatus = ""
+    @State private var referenceLink: URL?
+    @State private var generating = false
     @State private var alertText = ""
     @State private var showAlert = false
 
@@ -54,9 +57,20 @@ struct ContentView: View {
                         .font(.caption).multilineTextAlignment(.center)
                     TextField("Ex.: cobra verde no deserto", text: $prompt)
                         .textFieldStyle(.roundedBorder)
-                    Button("Gerar imagem por pixels") {
-                        artwork = makeArtwork(seed: prompt)
-                    }.buttonStyle(.borderedProminent)
+                    Button(generating ? "Analisando referências…" : "Gerar imagem por pixels") {
+                        let request = prompt
+                        generating = true
+                        referenceLink = nil
+                        Task {
+                            let reference = await commonsPalette(request)
+                            referenceLink = reference?.1
+                            referenceStatus = reference == nil ? "Sem referência disponível; usando cores locais." : "Paleta extraída de uma referência Wikimedia Commons."
+                            artwork = makeArtwork(seed: request, palette: reference?.0)
+                            generating = false
+                        }
+                    }.buttonStyle(.borderedProminent).disabled(generating)
+                    Text(referenceStatus).font(.caption)
+                    if let referenceLink { Link("Fonte e licença da referência", destination: referenceLink).font(.caption) }
                     if let artwork {
                         Image(uiImage: artwork)
                             .resizable().scaledToFit()
@@ -123,7 +137,44 @@ struct ContentView: View {
         messages.append(ChatEntry(text: reply, isUser: false))
     }
 
-    private func makeArtwork(seed: String) -> UIImage {
+    private func commonsPalette(_ prompt: String) async -> (SIMD3<Double>, URL)? {
+        var parts = URLComponents(string: "https://commons.wikimedia.org/w/api.php")!
+        parts.queryItems = ["action":"query","generator":"search","gsrsearch":prompt+" filetype:bitmap","gsrnamespace":"6","gsrlimit":"5","prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":"160","format":"json"].map { URLQueryItem(name:$0.key,value:$0.value) }
+        guard let url = parts.url else { return nil }
+        do {
+            var req = URLRequest(url:url)
+            req.setValue("PiriquitoAI/1.0 (Wikimedia reference palette; iOS)", forHTTPHeaderField:"User-Agent")
+            let (data, _) = try await URLSession.shared.data(for:req)
+            guard let root = try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                  let query = root["query"] as? [String:Any],
+                  let pages = query["pages"] as? [String:Any] else { return nil }
+            for value in pages.values {
+                guard let page = value as? [String:Any],
+                      let info = (page["imageinfo"] as? [[String:Any]])?.first,
+                      let meta = info["extmetadata"] as? [String:Any],
+                      let license = (meta["LicenseShortName"] as? [String:Any])?["value"] as? String,
+                      ["Public domain","CC0","CC0 1.0"].contains(license),
+                      let thumb = info["thumburl"] as? String, let thumbURL = URL(string:thumb),
+                      thumbURL.host == "upload.wikimedia.org",
+                      let source = info["descriptionurl"] as? String, let sourceURL = URL(string:source) else { continue }
+                var imageRequest = URLRequest(url:thumbURL)
+                imageRequest.setValue("PiriquitoAI/1.0 (Wikimedia reference palette; iOS)", forHTTPHeaderField:"User-Agent")
+                let (bytes, _) = try await URLSession.shared.data(for:imageRequest)
+                guard let cg = UIImage(data:bytes)?.cgImage else { continue }
+                var rgba = [UInt8](repeating:0,count:4)
+                let ok = rgba.withUnsafeMutableBytes { buffer -> Bool in
+                    guard let ctx = CGContext(data:buffer.baseAddress,width:1,height:1,bitsPerComponent:8,bytesPerRow:4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                    ctx.interpolationQuality = .high
+                    ctx.draw(cg,in:CGRect(x:0,y:0,width:1,height:1))
+                    return true
+                }
+                if ok { return (SIMD3(Double(rgba[0]),Double(rgba[1]),Double(rgba[2])),sourceURL) }
+            }
+        } catch { return nil }
+        return nil
+    }
+
+    private func makeArtwork(seed: String, palette: SIMD3<Double>? = nil) -> UIImage {
         let n = 768
         let prompt = seed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
         let snake = prompt.contains("cobra") || prompt.contains("jiboia") || prompt.contains("snake")
@@ -134,7 +185,7 @@ struct ContentView: View {
         let red = prompt.contains("vermelh")
         let blue = prompt.contains("azul")
         let green = prompt.contains("verde")
-        let base: SIMD3<Double> = red ? SIMD3(220,65,45) : blue ? SIMD3(50,135,225) : green ? SIMD3(90,170,65) : SIMD3(220,155,65)
+        let base: SIMD3<Double> = palette ?? (red ? SIMD3(220,65,45) : blue ? SIMD3(50,135,225) : green ? SIMD3(90,170,65) : SIMD3(220,155,65))
         var state = seed.utf8.reduce(UInt64(12345)) { ($0 &* 31) &+ UInt64($1) }
         var pixels = [UInt8](repeating: 255, count: n*n*4)
         func ellipse(_ x: Double,_ y: Double,_ cx: Double,_ cy: Double,_ rx: Double,_ ry: Double) -> Double {
