@@ -26,33 +26,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView {
-            NavigationStack {
-                VStack(spacing: 12) {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(messages) { msg in
-                                HStack {
-                                    if msg.isUser { Spacer(minLength: 45) }
-                                    Text(msg.text)
-                                        .padding(12)
-                                        .foregroundStyle(.white)
-                                        .background(msg.isUser ? Color.blue : Color.indigo)
-                                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                                    if !msg.isUser { Spacer(minLength: 45) }
-                                }
-                            }
-                        }.padding()
-                    }
-                    HStack {
-                        TextField("Escreva sua mensagem…", text: $prompt, axis: .vertical)
-                            .lineLimit(1...4)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Enviar", action: send)
-                            .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }.padding(.horizontal).padding(.bottom, 8)
-                }
-                .navigationTitle("Piriquito Chat")
-            }.tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+            PiriquitoChatView().tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
 
             NavigationStack {
                 VStack(spacing: 16) {
@@ -117,7 +91,6 @@ struct ContentView: View {
                 }.padding(.top)
                 .navigationTitle("Site Piriquito AI")
             }.tabItem { Label("Site", systemImage: "globe") }
-            AppCreatorView().tabItem { Label("Criar app", systemImage: "hammer") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
