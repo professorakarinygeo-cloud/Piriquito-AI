@@ -231,6 +231,22 @@ struct PiriquitoChatView: View {
         input = ""
         message(value, fromUser: true)
         let normalized = normalize(value)
+        switch normalized {
+        case "/ganhar":
+            message("Piriquito Rewards: ofertas remuneradas ainda indisponíveis. A participação depende das regras da plataforma e da autorização do responsável.")
+            return
+        case "/saldo":
+            message("Saldo indisponível: o servidor ainda não confirmou transações. Nenhum ganho é simulado.")
+            return
+        case "/extrato":
+            message("Extrato indisponível até a ativação do registro de transações verificadas.")
+            return
+        case "/sacar":
+            message("Saques ainda indisponíveis. O cadastro financeiro deve ser feito pelo responsável autorizado, fora do repositório público.")
+            return
+        default:
+            break
+        }
         let secrets = ["kiwikito": "🦜", "bibihhhhhh": "🐱", "teddy": "🪶", "amora": "🐥", "mwezi": "🐍", "piricoins": "🪙", "pirinatal": "❄️", "pirimemz": "🪟"]
         if step == .idle, let effect = secrets[normalized] {
             secretEffect = effect
