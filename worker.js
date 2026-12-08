@@ -33,6 +33,7 @@ export default {
     const lookup=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken:auth.slice(7)})});
     const account=(await lookup.json()).users?.[0];
     if(!lookup.ok || !account?.emailVerified || !account.localId || account.disabled) return new Response("Unauthorized",{status:401});
+    await env.REWARDS_DB.prepare("CREATE TABLE IF NOT EXISTS reward_events (transaction_id TEXT NOT NULL,event_status TEXT NOT NULL CHECK(event_status IN ('1','2')),user_id TEXT NOT NULL,reward_decimal TEXT NOT NULL,received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(transaction_id,event_status))").run();
     const rows=await env.REWARDS_DB.prepare("SELECT reward_decimal FROM reward_events e WHERE user_id=? AND event_status='1' AND NOT EXISTS (SELECT 1 FROM reward_events r WHERE r.transaction_id=e.transaction_id AND r.event_status='2')").bind(account.localId).all();
     let total=0n;
     for(const row of rows.results){const [a,b=""]=row.reward_decimal.split(".");total+=BigInt(a)*100000000n+BigInt(b.padEnd(8,"0"));}
@@ -101,6 +102,7 @@ export default {
     if(p.get("debug")==="1" && tx.startsWith("TEST-") && user==="test-user-123") return new Response("ok",{status:200});
     if(p.get("debug")==="1" || tx.startsWith("TEST-") || user==="test-user-123") return new Response("Invalid test",{status:400});
     if(!env.REWARDS_DB) return new Response("Database unavailable",{status:503});
+    await env.REWARDS_DB.prepare("CREATE TABLE IF NOT EXISTS reward_events (transaction_id TEXT NOT NULL,event_status TEXT NOT NULL CHECK(event_status IN ('1','2')),user_id TEXT NOT NULL,reward_decimal TEXT NOT NULL,received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(transaction_id,event_status))").run();
     await env.REWARDS_DB.prepare("INSERT INTO reward_events(transaction_id,event_status,user_id,reward_decimal) VALUES(?,?,?,?) ON CONFLICT(transaction_id,event_status) DO NOTHING").bind(tx,status,user,reward.replace(/^-/,"")).run();
     return new Response("ok");
    } catch {return new Response("Invalid callback",{status:400});}
