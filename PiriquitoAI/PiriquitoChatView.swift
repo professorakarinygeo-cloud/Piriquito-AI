@@ -510,10 +510,49 @@ private struct RewardsBrowser: View {
 }
 
 private struct RewardsWebView: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(context.coordinator, name: "rewardChallenge")
+        let view = WKWebView(frame: .zero, configuration: config)
+        context.coordinator.view = view
         view.load(URLRequest(url: URL(string: "https://piriquito-ai.professorakarinygeo.workers.dev/rewards/challenge")!))
         return view
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "rewardChallenge")
+    }
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        weak var view: WKWebView?
+        private var busy = false
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame,
+                  message.frameInfo.securityOrigin.host == "piriquito-ai.professorakarinygeo.workers.dev",
+                  message.frameInfo.securityOrigin.protocol == "https",
+                  let token = message.body as? String, !busy else { return }
+            busy = true
+            Task { @MainActor in
+                defer { busy = false }
+                do {
+                    guard let user = Auth.auth().currentUser, user.isEmailVerified else { throw URLError(.userAuthenticationRequired) }
+                    let idToken = try await user.getIDToken()
+                    var request = URLRequest(url: URL(string: "https://piriquito-ai.professorakarinygeo.workers.dev/rewards/ads")!)
+                    request.httpMethod = "POST"
+                    request.setValue("Bearer " + idToken, forHTTPHeaderField: "Authorization")
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: ["token": token])
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200,
+                          let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let link = result["url"] as? String, let url = URL(string: link),
+                          url.scheme == "https", url.host == "offerwall.me" else { throw URLError(.badServerResponse) }
+                    view?.configuration.userContentController.removeScriptMessageHandler(forName: "rewardChallenge")
+                    view?.load(URLRequest(url: url))
+                } catch {
+                    view?.loadHTMLString("<p>Não foi possível conectar às ofertas. Feche e tente novamente.</p>", baseURL: nil)
+                }
+            }
+        }
+    }
 }
