@@ -1,6 +1,8 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import FirebaseAuth
+import WebKit
 
 private struct PiriquitoMessage: Identifiable {
     let id = UUID()
@@ -57,6 +59,7 @@ struct PiriquitoChatView: View {
     @State private var secretEffect: String? = nil
     @State private var secretRun = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showRewards = false
     @State private var input = ""
     @State private var conversation: [PiriquitoMessage] = [
         PiriquitoMessage(text: "Olá! 🐦 Sou o Piriquito Chat. Para criar um aplicativo, diga por exemplo: «Crie um app de calopsitas». Vou perguntar sobre as funções, o visual e a logo antes de compilar.", fromUser: false)
@@ -145,6 +148,7 @@ struct PiriquitoChatView: View {
                 .padding(.bottom, 8)
             }
             .navigationTitle("Piriquito Chat")
+            .sheet(isPresented: $showRewards) { RewardsBrowser() }
             .overlay {
                 if let effect = secretEffect {
                     GeometryReader { geo in
@@ -233,10 +237,10 @@ struct PiriquitoChatView: View {
         let normalized = normalize(value)
         switch normalized {
         case "/ganhar":
-            message("Piriquito Rewards: ofertas remuneradas ainda indisponíveis. A participação depende das regras da plataforma e da autorização do responsável.")
+            showRewards = true
             return
         case "/saldo":
-            message("Saldo indisponível: o servidor ainda não confirmou transações. Nenhum ganho é simulado.")
+            Task { await fetchRewardsBalance() }
             return
         case "/extrato":
             message("Extrato indisponível até a ativação do registro de transações verificadas.")
@@ -336,6 +340,20 @@ struct PiriquitoChatView: View {
         case .idle:
             break
         }
+    }
+
+    @MainActor private func fetchRewardsBalance() async {
+        do {
+            guard let user = Auth.auth().currentUser, user.isEmailVerified else { message("Confirme seu e-mail."); return }
+            let token = try await user.getIDToken()
+            var request = URLRequest(url: URL(string: "https://piriquito-ai.professorakarinygeo.workers.dev/rewards/balance")!)
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let balance = result["balance"] as? String else { message("Saldo temporariamente indisponível."); return }
+            message("Saldo de recompensas: " + balance + " créditos virtuais. Saques indisponíveis.")
+        } catch { message("Não foi possível consultar o saldo.") }
     }
 
     private func showConfirmation() {
@@ -475,4 +493,27 @@ struct PiriquitoChatView: View {
             message("Não foi possível conectar ao servidor: \(error.localizedDescription)")
         }
     }
+}
+
+private struct RewardsBrowser: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            VStack {
+                Text("Ofertas opcionais. Créditos virtuais, sem saque disponível.").font(.caption).padding()
+                RewardsWebView()
+            }
+            .navigationTitle("Piriquito Rewards")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
+        }
+    }
+}
+
+private struct RewardsWebView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let view = WKWebView()
+        view.load(URLRequest(url: URL(string: "https://piriquito-ai.professorakarinygeo.workers.dev/rewards/challenge")!))
+        return view
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
