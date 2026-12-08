@@ -1,4 +1,8 @@
 import SwiftUI
+import PhotosUI
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Vision
 import WebKit
 import Photos
 import UIKit
@@ -91,6 +95,7 @@ struct ContentView: View {
                 }.padding(.top)
                 .navigationTitle("Site Piriquito AI")
             }.tabItem { Label("Site", systemImage: "globe") }
+            HistoricalRestoreView().tabItem { Label("Restaurar", systemImage: "photo.on.rectangle") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
@@ -461,5 +466,141 @@ struct AppCreatorView: View {
             }
             .navigationTitle("Criar app")
         }
+    }
+}
+
+
+struct HistoricalRestoreView: View {
+    @State private var selection: PhotosPickerItem?
+    @State private var original: UIImage?
+    @State private var restored: UIImage?
+    @State private var place = ""
+    @State private var year = ""
+    @State private var status = ""
+    @State private var busy = false
+    @State private var references: [HistoricalReference] = []
+    @State private var tint = false
+    @State private var chosenColor = Color(red: 0.75, green: 0.65, blue: 0.5)
+    struct HistoricalReference: Identifiable {
+        let id = UUID()
+        let title: String
+        let url: URL
+        let extract: String
+    }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Restauração Histórica").font(.title.bold())
+                    Text("Melhore fotos antigas e pesquise referências da época. Cores estimadas não são comprovação histórica.").font(.caption)
+                    PhotosPicker(selection: $selection, matching: .images) {
+                        Label("Enviar fotografia antiga", systemImage: "photo.badge.plus")
+                    }.buttonStyle(.borderedProminent)
+                    if let original {
+                        Text("Original").font(.headline)
+                        Image(uiImage: original).resizable().scaledToFit()
+                    }
+                    TextField("Igreja, casarão ou cidade", text: $place).textFieldStyle(.roundedBorder)
+                    TextField("Ano ou época aproximada", text: $year).textFieldStyle(.roundedBorder)
+                    Toggle("Tonalização experimental", isOn: $tint)
+                    if tint { ColorPicker("Cor estimada (ajuste manual)", selection: $chosenColor) }
+                    Button("Pesquisar e restaurar") { Task { await restore() } }
+                        .buttonStyle(.borderedProminent).disabled(original == nil || busy)
+                    if busy { ProgressView() }
+                    Text(status).font(.caption)
+                    if let restored {
+                        Text("Resultado").font(.headline)
+                        Image(uiImage: restored).resizable().scaledToFit()
+                        Button("Salvar no Fotos") {
+                            PHPhotoLibrary.requestAuthorization(for: .addOnly) { permission in
+                                if permission == .authorized || permission == .limited {
+                                    UIImageWriteToSavedPhotosAlbum(restored, nil, nil, nil)
+                                }
+                            }
+                        }.buttonStyle(.bordered)
+                    }
+                    ForEach(references) { ref in
+                        VStack(alignment: .leading) {
+                            Link(ref.title, destination: ref.url)
+                            Text(ref.extract).font(.caption)
+                        }
+                    }
+                }.padding()
+            }.navigationTitle("Restaurar fotos")
+            .onChange(of: selection) { item in
+                Task {
+                    if let data = try? await item?.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        original = image
+                        restored = nil
+                        references = []
+                        status = ""
+                        if place.isEmpty, let cg = image.cgImage {
+                            let request = VNRecognizeTextRequest()
+                            try? VNImageRequestHandler(cgImage: cg).perform([request])
+                            if let line = request.results?.first?.topCandidates(1).first?.string {
+                                status = "Texto detectado: " + line + ". Informe ou confirme o local."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    @MainActor private func restore() async {
+        guard let original else { return }
+        busy = true
+        defer { busy = false }
+        references = []
+        status = "Tratando imagem e buscando referências..."
+        let maxSide = max(original.size.width, original.size.height)
+        let scale = min(2.0, 2400.0 / max(1, maxSide))
+        let size = CGSize(width: original.size.width * scale, height: original.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let normalized = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            original.draw(in: CGRect(origin: .zero, size: size))
+        }
+        if let input = CIImage(image: normalized) {
+            let noise = CIFilter.noiseReduction()
+            noise.inputImage = input
+            noise.noiseLevel = 0.025
+            noise.sharpness = 0.4
+            let sharp = CIFilter.sharpenLuminance()
+            sharp.inputImage = noise.outputImage ?? input
+            sharp.sharpness = 0.35
+            var output = sharp.outputImage ?? input
+            if tint {
+                let filter = CIFilter.colorMonochrome()
+                filter.inputImage = output
+                filter.color = CIColor(color: UIColor(chosenColor))
+                filter.intensity = 0.65
+                output = filter.outputImage ?? output
+            }
+            if let cg = CIContext().createCGImage(output, from: input.extent) {
+                restored = UIImage(cgImage: cg)
+            }
+        }
+        let query = (place + " " + year).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+            var parts = URLComponents(string: "https://pt.wikipedia.org/w/api.php")!
+            parts.queryItems = ["action":"query","generator":"search","gsrsearch":query,"gsrlimit":"5","prop":"extracts|info","exintro":"1","explaintext":"1","inprop":"url","format":"json"].map { URLQueryItem(name: $0.key, value: $0.value) }
+            if let url = parts.url {
+                do {
+                    var req = URLRequest(url: url, timeoutInterval: 20)
+                    req.setValue("PiriquitoAI/4.0 (historical research)", forHTTPHeaderField: "User-Agent")
+                    let (data, _) = try await URLSession.shared.data(for: req)
+                    if let root = try JSONSerialization.jsonObject(with: data) as? [String:Any], let q = root["query"] as? [String:Any], let pages = q["pages"] as? [String:Any] {
+                        references = pages.values.compactMap { value in
+                            guard let p = value as? [String:Any], let title = p["title"] as? String, let link = p["fullurl"] as? String, let url = URL(string: link) else { return nil }
+                            return HistoricalReference(title: title, url: url, extract: String((p["extract"] as? String ?? "").prefix(1000)))
+                        }
+                    }
+                } catch { }
+            }
+            var commons = URLComponents(string: "https://commons.wikimedia.org/w/index.php")!
+            commons.queryItems = [URLQueryItem(name: "search", value: query), URLQueryItem(name: "title", value: "Special:MediaSearch"), URLQueryItem(name: "type", value: "image")]
+            if let url = commons.url { references.append(HistoricalReference(title: "Pesquisar fotografias no Wikimedia Commons", url: url, extract: "Compare imagens datadas e fontes antes de escolher as cores.")) }
+        }
+        status = "Tratamento local concluído. A tonalização é opcional e manual; as cores originais não foram verificadas. Detalhes perdidos não são recuperados com certeza."
     }
 }
