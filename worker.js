@@ -1,8 +1,27 @@
 export default {
  async fetch(request, env) {
   const url = new URL(request.url);
-  if (url.pathname === "/") return Response.json({name:"Piriquito AI",version:"3.5",status:"online",githubConfigured:!!env.PIRIQUITO_TOKEN,offerwallConfigured:!!(env.OFFERWALL_SECRET && env.OFFERWALL_PUBLIC_KEY && env.OFFERWALL_BEARER_TOKEN),rewardsMode:"test"});
-  if (url.pathname === "/offerwall/postback") return Response.json({service:"Piriquito Rewards",mode:"test",credited:false,message:"Reward processing disabled"}, {status:503});
+  if (url.pathname === "/") return Response.json({name:"Piriquito AI",version:"3.6",status:"online",githubConfigured:!!env.PIRIQUITO_TOKEN,offerwallConfigured:!!(env.OFFERWALL_SECRET && env.OFFERWALL_PUBLIC_KEY && env.OFFERWALL_BEARER_TOKEN),rewardsMode:"test"});
+  if (url.pathname === "/offerwall/postback") {
+   if(request.method !== "POST") return new Response("Method not allowed",{status:405});
+   if(!env.OFFERWALL_SECRET) return new Response("Not configured",{status:503});
+   if(!["95.216.65.163","2a01:4f9:2b:1dc::2"].includes(request.headers.get("CF-Connecting-IP"))) return new Response("Forbidden",{status:403});
+   try {
+    const raw=await request.text();
+    if(raw.length>16000) return new Response("Too large",{status:413});
+    const p=new URLSearchParams(url.search);
+    const body=request.headers.get("content-type")?.includes("application/json") ? Object.entries(JSON.parse(raw)) : new URLSearchParams(raw);
+    for(const [k,v] of body) {if(p.has(k)) return new Response("Duplicate parameter",{status:400}); p.set(k,String(v));}
+    const user=p.get("subId"), tx=p.get("transId"), reward=p.get("reward"), sig=p.get("signature"), status=p.get("status");
+    if(!user || !tx || !reward || !/^-?\d{1,12}(\.\d{1,8})?$/.test(reward) || !/^[a-fA-F0-9]{32}$/.test(sig||"") || !["1","2"].includes(status)) return new Response("Invalid parameters",{status:400});
+    const hash=await crypto.subtle.digest("MD5",new TextEncoder().encode(user+tx+reward+env.OFFERWALL_SECRET));
+    const expected=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+    let diff=0; for(let i=0;i<32;i++) diff|=expected.charCodeAt(i)^sig.toLowerCase().charCodeAt(i);
+    if(diff) return new Response("Invalid signature",{status:403});
+    if(p.get("debug")==="1" && tx.startsWith("TEST-") && user==="test-user-123") return new Response("ok",{status:200});
+    return new Response("Real rewards disabled",{status:503});
+   } catch {return new Response("Invalid callback",{status:400});}
+  }
   if (url.pathname !== "/create-app" || request.method !== "POST") return new Response("Not found",{status:404});
   if (!env.BUILD_ACCESS_KEY || request.headers.get("Authorization") !== `Bearer ${env.BUILD_ACCESS_KEY}`) return new Response("Unauthorized",{status:401});
   try {
