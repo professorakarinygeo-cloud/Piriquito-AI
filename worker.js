@@ -22,6 +22,32 @@ export default {
     return Response.json({verified},{status:verified?200:403,headers:{"Cache-Control":"no-store"}});
    } catch {return Response.json({verified:false},{status:400});}
   }
+  if (url.pathname === "/rewards/ads" && request.method === "POST") {
+   if(!env.OFFERWALL_PUBLIC_KEY || !env.OFFERWALL_SECRET || !env.TURNSTILE_SECRET_KEY) return Response.json({error:"Not configured"},{status:503});
+   try {
+    const auth=request.headers.get("Authorization")||"";
+    if(!auth.startsWith("Bearer ") || auth.length>8192) return new Response("Unauthorized",{status:401});
+    if(!env.FIREBASE_WEB_API_KEY) return new Response("Firebase not configured",{status:503});
+    const lookup=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken:auth.slice(7)})});
+    const account=(await lookup.json()).users?.[0];
+    if(!lookup.ok || !account?.emailVerified || !account.localId || account.disabled) return new Response("Unauthorized",{status:401});
+    const raw=await request.text();
+    if(raw.length>8192) return new Response("Too large",{status:413});
+    const {token}=JSON.parse(raw);
+    if(typeof token!=="string" || !token.length || token.length>2048) return new Response("Invalid challenge",{status:400});
+    const verification=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token})});
+    const check=await verification.json();
+    if(!verification.ok || !check.success || check.hostname!=="piriquito-ai.professorakarinygeo.workers.dev" || check.action!=="rewards") return new Response("Forbidden",{status:403});
+    const id=account.localId, expires=String(Math.floor(Date.now()/1000)+3600), encoder=new TextEncoder();
+    const key=await crypto.subtle.importKey("raw",encoder.encode(env.OFFERWALL_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+    const bytes=await crypto.subtle.sign("HMAC",key,encoder.encode(["offerwall-user-v1",env.OFFERWALL_PUBLIC_KEY,id,expires].join("\n")));
+    const signature=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+    const link=new URL("https://offerwall.me/offerwall/"+encodeURIComponent(env.OFFERWALL_PUBLIC_KEY)+"/"+encodeURIComponent(id));
+    link.searchParams.set("identityExpires",expires);
+    link.searchParams.set("identitySignature",signature);
+    return Response.json({url:link.href,cashEnabled:false},{headers:{"Cache-Control":"no-store"}});
+   } catch {return new Response("Request failed",{status:400});}
+  }
   if (url.pathname === "/rewards/test-link") {
    if(request.method !== "POST") return new Response("Method not allowed",{status:405});
    if(!env.BUILD_ACCESS_KEY || request.headers.get("Authorization") !== `Bearer ${env.BUILD_ACCESS_KEY}`) return new Response("Unauthorized",{status:401});
