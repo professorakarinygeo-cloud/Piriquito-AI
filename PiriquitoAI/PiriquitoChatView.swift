@@ -35,6 +35,8 @@ private struct PiriquitoAppPlan {
     var appearance = ""
     var colors = ""
     var accounts = ""
+    var storeListing = false
+    var storePriceCents = 0
 
     func preview(hasLogo: Bool) -> String {
         """
@@ -45,6 +47,7 @@ private struct PiriquitoAppPlan {
         🎨 Estilo: \(appearance)
         🌈 Cores: \(colors)
         👥 Contas: \(accounts)
+        🏪 Piriquito Store: \(storeListing ? (storePriceCents == 0 ? "Grátis" : String(format: "R$ %.2f", Double(storePriceCents)/100)) : "Não publicar")
         🖼️ Logo: \(hasLogo ? "foto anexada" : "padrão")
 
         O gerador atual cria um protótipo iOS ilustrado com este briefing, galeria e anotações. Funções avançadas como login real, pagamentos, IA ou chat entre pessoas ainda não são implementadas automaticamente.
@@ -67,7 +70,7 @@ private struct PiriquitoAppPlan {
 
 struct PiriquitoChatView: View {
     private enum Step: Equatable {
-        case idle, name, purpose, features, screens, appearance, colors, accounts, logo, confirm, authorize, sending
+        case idle, name, purpose, features, screens, appearance, colors, accounts, logo, store, price, confirm, authorize, sending
     }
 
     private let repo = "professorakarinygeo-cloud/Piriquito-AI"
@@ -338,7 +341,7 @@ struct PiriquitoChatView: View {
             plan.accounts = String(value.prefix(500))
             step = .logo
             if !logoJpegBase64.isEmpty {
-                showConfirmation()
+                askStore()
             } else {
                 message("Agora a logo! Toque no botão + ao lado da mensagem e escolha uma foto da galeria. Se não quiser usar foto, escreva PULAR.")
             }
@@ -346,10 +349,29 @@ struct PiriquitoChatView: View {
             if ["pular", "nao", "sem foto", "sem logo"].contains(normalized) {
                 logoJpegBase64 = ""
                 photoPreview = nil
-                showConfirmation()
+                askStore()
             } else {
                 message("Toque no + para selecionar uma foto da galeria ou digite PULAR.")
             }
+        case .store:
+            if ["sim", "publicar"].contains(normalized) {
+                plan.storeListing = true
+                step = .price
+                message("Qual será o preço em reais? Digite 0 para grátis. Comissão fixa de R$ 0,30 por venda paga, antes de taxas.")
+            } else if ["nao", "pular"].contains(normalized) {
+                plan.storeListing = false
+                plan.storePriceCents = 0
+                showConfirmation()
+            } else { message("Digite SIM ou NÃO.") }
+        case .price:
+            let clean = value.replacingOccurrences(of: "R$", with: "").trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+            guard let amount = Decimal(string: clean, locale: Locale(identifier: "en_US_POSIX")), amount >= 0, amount <= 10000, clean.range(of: "^[0-9]+([.][0-9]{1,2})?$", options: .regularExpression) != nil else {
+                message("Digite um preço válido, por exemplo 5,00 ou 0."); return
+            }
+            let cents = NSDecimalNumber(decimal: amount * 100).intValue
+            guard cents == 0 || cents > 30 else { message("O preço pago deve ser superior a R$ 0,30."); return }
+            plan.storePriceCents = cents
+            showConfirmation()
         case .confirm:
             if ["criar", "confirmar", "sim", "compilar", "gerar ipa"].contains(normalized) {
                 step = .authorize
@@ -378,6 +400,11 @@ struct PiriquitoChatView: View {
                   let balance = result["balance"] as? String else { message("Saldo temporariamente indisponível."); return }
             message("Saldo de recompensas: " + balance + " créditos virtuais. Saques indisponíveis.")
         } catch { message("Não foi possível consultar o saldo.") }
+    }
+
+    private func askStore() {
+        step = .store
+        message("Quer solicitar publicação na Piriquito Store? Digite SIM ou NÃO. A loja e os pagamentos ainda estão em desenvolvimento.")
     }
 
     private func showConfirmation() {
@@ -442,7 +469,7 @@ struct PiriquitoChatView: View {
                     logoJpegBase64 = jpeg.base64EncodedString()
                     photoPreview = square
                     message("Foto preparada automaticamente para a logo.")
-                    if step == .logo || step == .confirm { showConfirmation() }
+                    if step == .logo { askStore() } else if step == .confirm { showConfirmation() }
                     return
                 }
             }
@@ -509,7 +536,7 @@ struct PiriquitoChatView: View {
             "screens": plan.screens,
             "appearance": plan.appearance,
             "colors": plan.colors,
-            "accounts": plan.accounts,
+            "accounts": String((plan.storeListing ? "Piriquito Store: preço em centavos: \(plan.storePriceCents); comissão fixa de 30 centavos por venda paga; publicação pendente.\n" : "").appending(plan.accounts).prefix(500)),
             "logo_base64": logoJpegBase64
         ]
         do {
