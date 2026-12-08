@@ -54,6 +54,9 @@ struct PiriquitoChatView: View {
     private let repo = "professorakarinygeo-cloud/Piriquito-AI"
     private let workflowFile = "create-illustrated-app.yml"
 
+    @State private var secretEffect: String? = nil
+    @State private var secretRun = UUID()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var input = ""
     @State private var conversation: [PiriquitoMessage] = [
         PiriquitoMessage(text: "Olá! 🐦 Sou o Piriquito Chat. Para criar um aplicativo, diga por exemplo: «Crie um app de calopsitas». Vou perguntar sobre as funções, o visual e a logo antes de compilar.", fromUser: false)
@@ -142,6 +145,30 @@ struct PiriquitoChatView: View {
                 .padding(.bottom, 8)
             }
             .navigationTitle("Piriquito Chat")
+            .overlay {
+                if let effect = secretEffect {
+                    GeometryReader { geo in
+                        TimelineView(.animation) { timeline in
+                            let t = timeline.date.timeIntervalSinceReferenceDate
+                            ZStack {
+                                if effect == "🐱" {
+                                    Color.pink.opacity(0.16)
+                                }
+                                ForEach(0..<16) { i in
+                                    Text(effect)
+                                        .font(.system(size: 32))
+                                        .position(
+                                            x: geo.size.width * (reduceMotion ? Double(i % 4 + 1) / 5 : (sin(t * 0.8 + Double(i)) + 1) / 2),
+                                            y: geo.size.height * (reduceMotion ? Double(i / 4 + 1) / 5 : (cos(t * 0.6 + Double(i) * 2) + 1) / 2)
+                                        )
+                                }
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .onChange(of: photo) { selected in
                 guard let selected else { return }
                 Task { await loadLogo(selected) }
@@ -204,6 +231,18 @@ struct PiriquitoChatView: View {
         input = ""
         message(value, fromUser: true)
         let normalized = normalize(value)
+        let secrets = ["kiwikito": "🦜", "bibihhhhhh": "🐱", "teddy": "🪶", "amora": "🐥", "mwezi": "🐍", "piricoins": "🪙", "pirinatal": "❄️", "pirimemz": "🪟"]
+        if step == .idle, let effect = secrets[normalized] {
+            secretEffect = effect
+            let run = UUID()
+            secretRun = run
+            message("Easter egg descoberto! " + effect)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if secretRun == run { secretEffect = nil }
+            }
+            return
+        }
 
         if normalized == "cancelar" {
             step = .idle
