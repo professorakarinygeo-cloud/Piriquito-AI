@@ -479,8 +479,15 @@ struct HistoricalRestoreView: View {
     @State private var status = ""
     @State private var busy = false
     @State private var references: [HistoricalReference] = []
+    @State private var colorPhotos: [ColorReference] = []
     @State private var tint = false
     @State private var chosenColor = Color(red: 0.75, green: 0.65, blue: 0.5)
+    struct ColorReference: Identifiable {
+        let id = UUID()
+        let title: String
+        let url: URL
+        let image: UIImage
+    }
     struct HistoricalReference: Identifiable {
         let id = UUID()
         let title: String
@@ -506,6 +513,13 @@ struct HistoricalRestoreView: View {
                     if tint { ColorPicker("Cor estimada (ajuste manual)", selection: $chosenColor) }
                     Button("Pesquisar e restaurar") { Task { await restore() } }
                         .buttonStyle(.borderedProminent).disabled(original == nil || busy)
+                    Button("Pesquisar e colorir") { Task { await searchColors() } }
+                        .buttonStyle(.borderedProminent).disabled(original == nil || place.isEmpty || busy)
+                    ForEach(colorPhotos) { ref in
+                        Image(uiImage: ref.image).resizable().scaledToFit()
+                        Link(ref.title, destination: ref.url).font(.caption)
+                        Button("Aplicar cores desta referência") { applyColors(ref.image) }.disabled(busy)
+                    }
                     if busy { ProgressView() }
                     Text(status).font(.caption)
                     if let restored {
@@ -533,6 +547,7 @@ struct HistoricalRestoreView: View {
                         original = image
                         restored = nil
                         references = []
+                        colorPhotos = []
                         status = ""
                         if place.isEmpty, let cg = image.cgImage {
                             let request = VNRecognizeTextRequest()
@@ -602,5 +617,86 @@ struct HistoricalRestoreView: View {
             if let url = commons.url { references.append(HistoricalReference(title: "Pesquisar fotografias no Wikimedia Commons", url: url, extract: "Compare imagens datadas e fontes antes de escolher as cores.")) }
         }
         status = "Tratamento local concluído. A tonalização é opcional e manual; as cores originais não foram verificadas. Detalhes perdidos não são recuperados com certeza."
+    }
+}
+
+extension HistoricalRestoreView {
+    @MainActor private func searchColors() async {
+        busy = true
+        defer { busy = false }
+        colorPhotos = []
+        status = "Buscando fotos coloridas no Wikimedia Commons…"
+        var parts = URLComponents(string: "https://commons.wikimedia.org/w/api.php")!
+        parts.queryItems = ["action":"query","generator":"search","gsrsearch":place+" filetype:bitmap","gsrnamespace":"6","gsrlimit":"12","prop":"imageinfo","iiprop":"url","iiurlwidth":"640","format":"json"].map { URLQueryItem(name:$0.key,value:$0.value) }
+        guard let url = parts.url else { return }
+        do {
+            var req = URLRequest(url:url,timeoutInterval:25)
+            req.setValue("PiriquitoAI/4.1 (reference color research)",forHTTPHeaderField:"User-Agent")
+            let (data, _) = try await URLSession.shared.data(for:req)
+            if let root = try JSONSerialization.jsonObject(with:data) as? [String:Any], let q = root["query"] as? [String:Any], let pages = q["pages"] as? [String:Any] {
+                for p in pages.values.compactMap({ $0 as? [String:Any] }).sorted(by: { ($0["index"] as? Int ?? 99) < ($1["index"] as? Int ?? 99) }) {
+                    guard let info = (p["imageinfo"] as? [[String:Any]])?.first, let thumb = info["thumburl"] as? String, let u = URL(string:thumb), u.host == "upload.wikimedia.org", let source = info["descriptionurl"] as? String, let link = URL(string:source) else { continue }
+                    var request = URLRequest(url:u,timeoutInterval:15)
+                    request.setValue("PiriquitoAI/4.1 (reference color research)",forHTTPHeaderField:"User-Agent")
+                    guard let (bytes, _) = try? await URLSession.shared.data(for:request), let image = UIImage(data:bytes), let pixels = raster(image,64,64) else { continue }
+                    var colorful = 0
+                    for i in stride(from:0,to:pixels.count,by:4) {
+                        let r = Int(pixels[i]), g = Int(pixels[i+1]), b = Int(pixels[i+2])
+                        if max(r,max(g,b))-min(r,min(g,b)) > 22 { colorful += 1 }
+                    }
+                    if colorful > 250 { colorPhotos.append(ColorReference(title:p["title"] as? String ?? "Referência",url:link,image:image)) }
+                    if colorPhotos.count >= 5 { break }
+                }
+            }
+            if let first = colorPhotos.first {
+                applyColors(first.image)
+            } else { status = "Nenhuma referência colorida encontrada. Tente outro nome." }
+        } catch { status = "Erro na pesquisa: " + error.localizedDescription }
+    }
+    private func raster(_ image: UIImage,_ w:Int,_ h:Int) -> [UInt8]? {
+        let normalized = UIGraphicsImageRenderer(size:CGSize(width:CGFloat(w),height:CGFloat(h)),format: {
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f
+        }()).image { _ in image.draw(in:CGRect(x:0,y:0,width:CGFloat(w),height:CGFloat(h))) }
+        guard let cg = normalized.cgImage else { return nil }
+        var bytes = [UInt8](repeating:0,count:w*h*4)
+        let ok = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg,in:CGRect(x:0,y:0,width:CGFloat(w),height:CGFloat(h)))
+            return true
+        }
+        return ok ? bytes : nil
+    }
+    @MainActor private func applyColors(_ reference: UIImage) {
+        guard let original else { return }
+        let scale = min(1,1200/max(1,max(original.size.width,original.size.height)))
+        let w = max(1,Int(original.size.width*scale)), h = max(1,Int(original.size.height*scale))
+        guard var target = raster(original,w,h), let ref = raster(reference,128,128) else { status = "Não foi possível ler os pixels."; return }
+        // Transfer chroma from nearby reference patches with similar luminance.
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y*w+x)*4
+                let l = 0.299*Double(target[i])+0.587*Double(target[i+1])+0.114*Double(target[i+2])
+                let rx = x*127/max(1,w-1), ry = y*127/max(1,h-1)
+                var cr = 0.0, cb = 0.0, total = 0.0
+                for yy in stride(from:max(0,ry-12),through:min(127,ry+12),by:4) {
+                    for xx in stride(from:max(0,rx-12),through:min(127,rx+12),by:4) {
+                        let j = (yy*128+xx)*4
+                        let r = Double(ref[j]), g = Double(ref[j+1]), b = Double(ref[j+2])
+                        let rl = 0.299*r+0.587*g+0.114*b
+                        let dist = Double((xx-rx)*(xx-rx)+(yy-ry)*(yy-ry))
+                        let weight = exp(-dist/90-abs(l-rl)/18)
+                        cr += (r-rl)*weight; cb += (b-rl)*weight; total += weight
+                    }
+                }
+                let red = cr/max(0.000001,total), blue = cb/max(0.000001,total)
+                let green = -(0.299*red+0.114*blue)/0.587
+                for (c,v) in [red,green,blue].enumerated() { target[i+c] = UInt8(max(0,min(255,l+v))) }
+                target[i+3] = 255
+            }
+        }
+        if let provider = CGDataProvider(data:Data(target) as CFData), let cg = CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:w*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) {
+            restored = UIImage(cgImage:cg)
+            status = "Colorização experimental por transferência de cores. Escolha uma foto do mesmo ângulo para melhorar o resultado. Não há reconhecimento semântico nem garantia histórica."
+        }
     }
 }
