@@ -2,6 +2,10 @@ export default {
  async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === "/") return Response.json({name:"Piriquito AI",version:"3.6",status:"online",githubConfigured:!!env.PIRIQUITO_TOKEN,offerwallConfigured:!!(env.OFFERWALL_SECRET && env.OFFERWALL_PUBLIC_KEY && env.OFFERWALL_BEARER_TOKEN),rewardsMode:"test"});
+  if (url.pathname === "/rewards/challenge" && request.method === "GET") {
+   if (!env.TURNSTILE_SITE_KEY || !/^[a-zA-Z0-9_-]+$/.test(env.TURNSTILE_SITE_KEY)) return new Response("Verification unavailable",{status:503});
+   return new Response(`<!doctype html><html lang="pt-BR"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>Piriquito Rewards</title><body><p id="status">Verificando segurança…</p><div class="cf-turnstile" data-sitekey="${env.TURNSTILE_SITE_KEY}" data-action="rewards" data-callback="verified" data-error-callback="failed"></div><script>function verified(token){if(window.webkit?.messageHandlers?.rewardChallenge){window.webkit.messageHandlers.rewardChallenge.postMessage(token);document.getElementById('status').textContent='Conectando…';}else{document.getElementById('status').textContent='Abra pelo aplicativo.';}}function failed(){document.getElementById('status').textContent='Verificação indisponível. Tente novamente.';}</script><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></body></html>`,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store"}});
+  }
   if (url.pathname === "/antifraud/config" && request.method === "GET") {
    if (!env.TURNSTILE_SITE_KEY || !env.TURNSTILE_SECRET_KEY) return Response.json({configured:false},{status:503});
    return Response.json({configured:true,siteKey:env.TURNSTILE_SITE_KEY},{headers:{"Cache-Control":"no-store"}});
