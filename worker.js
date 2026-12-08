@@ -22,6 +22,19 @@ export default {
     return Response.json({verified},{status:verified?200:403,headers:{"Cache-Control":"no-store"}});
    } catch {return Response.json({verified:false},{status:400});}
   }
+  if (url.pathname === "/rewards/balance" && request.method === "GET") {
+   try {
+    const auth=request.headers.get("Authorization")||"";
+    if(!auth.startsWith("Bearer ") || !env.FIREBASE_WEB_API_KEY || !env.REWARDS_DB) return new Response("Unavailable",{status:503});
+    const lookup=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken:auth.slice(7)})});
+    const account=(await lookup.json()).users?.[0];
+    if(!lookup.ok || !account?.emailVerified || !account.localId || account.disabled) return new Response("Unauthorized",{status:401});
+    const rows=await env.REWARDS_DB.prepare("SELECT reward_decimal FROM reward_events e WHERE user_id=? AND event_status='1' AND NOT EXISTS (SELECT 1 FROM reward_events r WHERE r.transaction_id=e.transaction_id AND r.event_status='2')").bind(account.localId).all();
+    let total=0n;
+    for(const row of rows.results){const [a,b=""]=row.reward_decimal.split(".");total+=BigInt(a)*100000000n+BigInt(b.padEnd(8,"0"));}
+    return Response.json({balance:String(total/100000000n)+"."+String(total%100000000n).padStart(8,"0"),unit:"virtual",cashEnabled:false},{headers:{"Cache-Control":"no-store"}});
+   } catch {return new Response("Unavailable",{status:503});}
+  }
   if (url.pathname === "/rewards/ads" && request.method === "POST") {
    if(!env.OFFERWALL_PUBLIC_KEY || !env.OFFERWALL_SECRET || !env.TURNSTILE_SECRET_KEY) return Response.json({error:"Not configured"},{status:503});
    try {
@@ -82,7 +95,10 @@ export default {
     let diff=0; for(let i=0;i<32;i++) diff|=expected.charCodeAt(i)^sig.toLowerCase().charCodeAt(i);
     if(diff) return new Response("Invalid signature",{status:403});
     if(p.get("debug")==="1" && tx.startsWith("TEST-") && user==="test-user-123") return new Response("ok",{status:200});
-    return new Response("Real rewards disabled",{status:503});
+    if(p.get("debug")==="1" || tx.startsWith("TEST-") || user==="test-user-123") return new Response("Invalid test",{status:400});
+    if(!env.REWARDS_DB) return new Response("Database unavailable",{status:503});
+    await env.REWARDS_DB.prepare("INSERT INTO reward_events(transaction_id,event_status,user_id,reward_decimal) VALUES(?,?,?,?) ON CONFLICT(transaction_id,event_status) DO NOTHING").bind(tx,status,user,reward.replace(/^-/,"")).run();
+    return new Response("ok");
    } catch {return new Response("Invalid callback",{status:400});}
   }
   if (url.pathname !== "/create-app" || request.method !== "POST") return new Response("Not found",{status:404});
