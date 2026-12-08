@@ -81,6 +81,7 @@ struct PiriquitoChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showRewards = false
     @State private var showMiningLink = false
+    @State private var miningConsent = false
     @State private var input = ""
     @State private var conversation: [PiriquitoMessage] = [
         PiriquitoMessage(text: "Olá! 🐦 Sou o Piriquito Chat. Para criar um aplicativo, diga por exemplo: «Crie um app de calopsitas». Vou perguntar sobre as funções, o visual e a logo antes de compilar.", fromUser: false)
@@ -138,10 +139,16 @@ struct PiriquitoChatView: View {
                                     .padding(12)
                             }
                             if showMiningLink {
-                                Link("Abrir minerador Bitcoin no navegador", destination: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!)
-                                    .buttonStyle(.borderedProminent)
-                                    .padding(12)
-                                Button("Ocultar minerador") { showMiningLink = false }
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text("Autorizar mineração de Bitcoin").font(.headline)
+                                    Text("A mineração usa energia e pode aquecer o dispositivo. Não há garantia de ganhos. Use somente seu próprio equipamento, com autorização do responsável.").font(.caption)
+                                    Toggle("Autorizo voluntariamente o processamento neste dispositivo.", isOn: $miningConsent)
+                                    Link("Abrir minerador Bitcoin no navegador", destination: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!)
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(!miningConsent)
+                                    Button("Cancelar") { miningConsent = false; showMiningLink = false }
+                                }
+                                .padding(12)
                             }
                             if submitted {
                                 Link("Ver compilação e baixar ZIP no GitHub", destination: lastWorkflowURL ?? workflowURL)
@@ -268,6 +275,7 @@ struct PiriquitoChatView: View {
         switch normalized {
         case "/ganhar", "<script> /ganhar", "<script>/ganhar":
             message("₿ Mineração solo experimental. Abra o minerador abaixo, informe apenas seu endereço público BTC e inicie manualmente no navegador. Pode consumir energia e aquecer o aparelho. Não há garantia de recompensa; hashes não são saldo BTC.")
+            miningConsent = false
             showMiningLink = true
             return
         case "/ofertas":
