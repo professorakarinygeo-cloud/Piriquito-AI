@@ -2,6 +2,26 @@ export default {
  async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === "/") return Response.json({name:"Piriquito AI",version:"3.6",status:"online",githubConfigured:!!env.PIRIQUITO_TOKEN,offerwallConfigured:!!(env.OFFERWALL_SECRET && env.OFFERWALL_PUBLIC_KEY && env.OFFERWALL_BEARER_TOKEN),rewardsMode:"test"});
+  if (url.pathname === "/antifraud/config" && request.method === "GET") {
+   if (!env.TURNSTILE_SITE_KEY || !env.TURNSTILE_SECRET_KEY) return Response.json({configured:false},{status:503});
+   return Response.json({configured:true,siteKey:env.TURNSTILE_SITE_KEY},{headers:{"Cache-Control":"no-store"}});
+  }
+  if (url.pathname === "/antifraud/verify" && request.method === "POST") {
+   if (!env.TURNSTILE_SECRET_KEY) return Response.json({verified:false},{status:503});
+   try {
+    const raw=await request.text();
+    if(raw.length>8192) return Response.json({verified:false},{status:413});
+    const {token}=JSON.parse(raw);
+    if(typeof token!=="string" || !token.length || token.length>2048) return Response.json({verified:false},{status:400});
+    const form=new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:token});
+    const ip=request.headers.get("CF-Connecting-IP");
+    if(ip) form.set("remoteip",ip);
+    const response=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:form});
+    const result=await response.json();
+    const verified=response.ok && result.success===true && result.hostname==="piriquito-ai.professorakarinygeo.workers.dev" && result.action==="rewards";
+    return Response.json({verified},{status:verified?200:403,headers:{"Cache-Control":"no-store"}});
+   } catch {return Response.json({verified:false},{status:400});}
+  }
   if (url.pathname === "/rewards/test-link") {
    if(request.method !== "POST") return new Response("Method not allowed",{status:405});
    if(!env.BUILD_ACCESS_KEY || request.headers.get("Authorization") !== `Bearer ${env.BUILD_ACCESS_KEY}`) return new Response("Unauthorized",{status:401});
