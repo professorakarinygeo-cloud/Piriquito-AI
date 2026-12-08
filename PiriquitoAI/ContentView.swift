@@ -1,4 +1,5 @@
 import SwiftUI
+import FirebaseAuth
 import PhotosUI
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -96,6 +97,7 @@ struct ContentView: View {
                 .navigationTitle("Site Piriquito AI")
             }.tabItem { Label("Site", systemImage: "globe") }
             HistoricalRestoreView().tabItem { Label("Restaurar", systemImage: "photo.on.rectangle") }
+            RewardsBalanceView().tabItem { Label("Saldo", systemImage: "wallet.pass") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
@@ -698,5 +700,63 @@ extension HistoricalRestoreView {
             restored = UIImage(cgImage:cg)
             status = "Colorização experimental por transferência de cores. Escolha uma foto do mesmo ângulo para melhorar o resultado. Não há reconhecimento semântico nem garantia histórica."
         }
+    }
+}
+
+private struct RewardsBalanceView: View {
+    @State private var balance: String?
+    @State private var loading = false
+    @State private var errorMessage: String?
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Saldo disponível", systemImage: "wallet.pass")
+                        Text(balance ?? "—").font(.largeTitle.bold()).monospacedDigit()
+                        Text("Créditos virtuais confirmados").font(.subheadline)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+                    .foregroundStyle(.white)
+                    .background(Color.indigo, in: RoundedRectangle(cornerRadius: 22))
+                    if loading { ProgressView("Consultando saldo…") }
+                    if let errorMessage { Text(errorMessage).foregroundStyle(.secondary) }
+                    Button { Task { await refresh() } } label: {
+                        Label("Atualizar saldo", systemImage: "arrow.clockwise")
+                    }.buttonStyle(.borderedProminent).disabled(loading)
+                    Text("As recompensas confirmadas são vinculadas à sua conta. Saques e pagamentos em dinheiro ainda não estão disponíveis.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.padding()
+            }
+            .navigationTitle("Piriquito Rewards")
+            .task { await refresh() }
+            .refreshable { await refresh() }
+        }
+    }
+    @MainActor private func refresh() async {
+        guard !loading else { return }
+        loading = true
+        balance = nil
+        errorMessage = nil
+        defer { loading = false }
+        do {
+            guard let user = Auth.auth().currentUser, user.isEmailVerified else {
+                errorMessage = "Entre com uma conta de e-mail confirmado."
+                return
+            }
+            let token = try await user.getIDToken()
+            var request = URLRequest(url: URL(string: "https://piriquito-ai.professorakarinygeo.workers.dev/rewards/balance")!, timeoutInterval: 20)
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard Auth.auth().currentUser?.uid == user.uid,
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let value = result["balance"] as? String else {
+                errorMessage = "Saldo indisponível. Tente novamente."
+                return
+            }
+            balance = value
+        } catch { errorMessage = "Não foi possível consultar o saldo." }
     }
 }
