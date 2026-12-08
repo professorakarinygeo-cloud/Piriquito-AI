@@ -98,6 +98,16 @@ struct ContentView: View {
             }.tabItem { Label("Site", systemImage: "globe") }
             HistoricalRestoreView().tabItem { Label("Restaurar", systemImage: "photo.on.rectangle") }
             RewardsBalanceView().tabItem { Label("Saldo", systemImage: "wallet.pass") }
+            NavigationStack {
+                Form {
+                    Section("Bitcoin — mineração experimental") {
+                        Text("O minerador externo LuckyHash utiliza o processamento do seu dispositivo, somente após você iniciar manualmente. A mineração solo pode nunca gerar recompensa e consome energia.")
+                        Link("Abrir minerador no navegador", destination: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!)
+                        Text("Use somente seu endereço público BTC. Consulte os indicadores de conexão e trabalhos aceitos no minerador. Nenhum saldo é creditado automaticamente na Piriquito AI.")
+                        Text("Faça testes curtos e supervisionados. Pare se o aparelho aquecer. Não deixe minerando em segundo plano ou durante o carregamento prolongado.")
+                    }
+                }.navigationTitle("Bitcoin")
+            }.tabItem { Label("Bitcoin", systemImage: "bitcoinsign.circle") }
             PiriquitoStoreView().tabItem { Label("Loja", systemImage: "storefront") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
