@@ -98,6 +98,7 @@ struct ContentView: View {
             }.tabItem { Label("Site", systemImage: "globe") }
             HistoricalRestoreView().tabItem { Label("Restaurar", systemImage: "photo.on.rectangle") }
             RewardsBalanceView().tabItem { Label("Saldo", systemImage: "wallet.pass") }
+            PiriquitoStoreView().tabItem { Label("Loja", systemImage: "storefront") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
@@ -758,5 +759,96 @@ private struct RewardsBalanceView: View {
             }
             balance = value
         } catch { errorMessage = "Não foi possível consultar o saldo." }
+    }
+}
+
+
+private struct PiriquitoStoreListing: Codable, Identifiable {
+    let id: String
+    let name: String
+    let description: String
+    let priceCents: Int
+    let iconURL: URL?
+}
+
+private struct PiriquitoStoreView: View {
+    @State private var listings: [PiriquitoStoreListing] = []
+    @State private var search = ""
+    @State private var filter = 0
+    @State private var loading = false
+    @State private var error = false
+    private var visible: [PiriquitoStoreListing] {
+        listings.filter { item in
+            (filter == 0 || (filter == 1 && item.priceCents == 0) || (filter == 2 && item.priceCents > 0)) &&
+            (search.isEmpty || item.name.localizedCaseInsensitiveContains(search) || item.description.localizedCaseInsensitiveContains(search))
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Image(systemName: "storefront.fill").font(.largeTitle)
+                        Text("Piriquito Store").font(.largeTitle.bold())
+                        Text("Descubra aplicativos da comunidade.")
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                        .foregroundStyle(.white)
+                        .background(LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                    Picker("Categoria", selection: $filter) {
+                        Text("Todos").tag(0)
+                        Text("Grátis").tag(1)
+                        Text("Pagos").tag(2)
+                    }.pickerStyle(.segmented)
+                    if loading { ProgressView("Carregando loja…") }
+                    else if error {
+                        Text("Não foi possível carregar a loja.")
+                        Button("Tentar novamente") { Task { await load() } }
+                    } else if visible.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "shippingbox").font(.system(size: 42)).foregroundStyle(.secondary)
+                            Text(listings.isEmpty ? "Nenhum aplicativo publicado ainda" : "Nenhum resultado").font(.headline)
+                            Text("Os aplicativos aprovados aparecerão aqui. Crie um app no Chat e solicite publicação.").font(.subheadline).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity).padding(24)
+                    }
+                    ForEach(visible) { item in
+                        NavigationLink {
+                            VStack(alignment: .leading, spacing: 16) {
+                                Text(item.name).font(.largeTitle.bold())
+                                Text(item.description)
+                                Text(price(item)).font(.title2.bold())
+                                Text("Downloads e pagamentos ainda indisponíveis.").foregroundStyle(.secondary)
+                                Spacer()
+                            }.padding().navigationTitle("Aplicativo")
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "app.fill").font(.system(size: 42)).foregroundStyle(.indigo)
+                                VStack(alignment: .leading) {
+                                    Text(item.name).font(.headline)
+                                    Text(item.description).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(price(item)).font(.subheadline.bold())
+                            }.padding().background(.thinMaterial).clipShape(RoundedRectangle(cornerRadius: 16))
+                        }.buttonStyle(.plain)
+                    }
+                }.padding()
+            }.navigationTitle("Loja").searchable(text: $search, prompt: "Buscar aplicativos")
+                .task { await load() }.refreshable { await load() }
+        }
+    }
+    private func price(_ item: PiriquitoStoreListing) -> String {
+        item.priceCents == 0 ? "Grátis" : (Double(item.priceCents)/100).formatted(.currency(code: "BRL"))
+    }
+    @MainActor private func load() async {
+        loading = true
+        error = false
+        defer { loading = false }
+        do {
+            let url = URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-AI/store-catalog.json")!
+            let (data, response) = try await URLSession.shared.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            listings = try JSONDecoder().decode([PiriquitoStoreListing].self, from: data).filter { $0.priceCents >= 0 }
+        } catch { self.error = true }
     }
 }
