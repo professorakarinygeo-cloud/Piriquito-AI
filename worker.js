@@ -2,6 +2,20 @@ export default {
  async fetch(request, env) {
   const url = new URL(request.url);
   if (url.pathname === "/") return Response.json({name:"Piriquito AI",version:"3.6",status:"online",githubConfigured:!!env.PIRIQUITO_TOKEN,offerwallConfigured:!!(env.OFFERWALL_SECRET && env.OFFERWALL_PUBLIC_KEY && env.OFFERWALL_BEARER_TOKEN),rewardsMode:"test"});
+  if (url.pathname === "/rewards/test-link") {
+   if(request.method !== "POST") return new Response("Method not allowed",{status:405});
+   if(!env.BUILD_ACCESS_KEY || request.headers.get("Authorization") !== `Bearer ${env.BUILD_ACCESS_KEY}`) return new Response("Unauthorized",{status:401});
+   if(!env.OFFERWALL_PUBLIC_KEY || !env.OFFERWALL_SECRET) return new Response("Not configured",{status:503});
+   const id="test-user-123", expires=String(Math.floor(Date.now()/1000)+3600);
+   const encoder=new TextEncoder();
+   const key=await crypto.subtle.importKey("raw",encoder.encode(env.OFFERWALL_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+   const bytes=await crypto.subtle.sign("HMAC",key,encoder.encode(["offerwall-user-v1",env.OFFERWALL_PUBLIC_KEY,id,expires].join("\n")));
+   const signature=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+   const link=new URL("https://offerwall.me/offerwall/"+encodeURIComponent(env.OFFERWALL_PUBLIC_KEY)+"/"+id);
+   link.searchParams.set("identityExpires",expires);
+   link.searchParams.set("identitySignature",signature);
+   return Response.json({url:link.href,mode:"private-test",cashEnabled:false},{headers:{"Cache-Control":"no-store"}});
+  }
   if (url.pathname === "/offerwall/postback") {
    if(request.method !== "POST") return new Response("Method not allowed",{status:405});
    if(!env.OFFERWALL_SECRET) return new Response("Not configured",{status:503});
