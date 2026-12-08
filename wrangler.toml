@@ -2,3 +2,8 @@ name = "piriquito-ai"
 main = "worker.js"
 compatibility_date = "2026-12-08"
 keep_vars = true
+
+[[d1_databases]]
+binding = "REWARDS_DB"
+database_name = "piriquito-rewards"
+database_id = "5424e320-66bb-4a52-9053-e06878225348"
