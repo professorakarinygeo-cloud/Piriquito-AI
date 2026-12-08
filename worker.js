@@ -24,10 +24,13 @@ export default {
     const raw=await request.text();
     if(raw.length>16000) return new Response("Too large",{status:413});
     const p=new URLSearchParams(url.search);
+    for (const key of new Set(p.keys())) {
+      if (p.getAll(key).length !== 1) return new Response("Duplicate parameter",{status:400});
+    }
     const body=request.headers.get("content-type")?.includes("application/json") ? Object.entries(JSON.parse(raw)) : new URLSearchParams(raw);
     for(const [k,v] of body) {if(p.has(k)) return new Response("Duplicate parameter",{status:400}); p.set(k,String(v));}
     const user=p.get("subId"), tx=p.get("transId"), reward=p.get("reward"), sig=p.get("signature"), status=p.get("status");
-    if(!user || !tx || !reward || !/^-?\d{1,12}(\.\d{1,8})?$/.test(reward) || !/^[a-fA-F0-9]{32}$/.test(sig||"") || !["1","2"].includes(status)) return new Response("Invalid parameters",{status:400});
+    if(!user || user.length>128 || !tx || tx.length>256 || !reward || !/^-?\d{1,12}(\.\d{1,8})?$/.test(reward) || !/^[a-fA-F0-9]{32}$/.test(sig||"") || !["1","2"].includes(status)) return new Response("Invalid parameters",{status:400});
     const hash=await crypto.subtle.digest("MD5",new TextEncoder().encode(user+tx+reward+env.OFFERWALL_SECRET));
     const expected=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
     let diff=0; for(let i=0;i<32;i++) diff|=expected.charCodeAt(i)^sig.toLowerCase().charCodeAt(i);
