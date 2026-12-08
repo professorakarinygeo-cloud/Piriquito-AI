@@ -80,6 +80,7 @@ struct PiriquitoChatView: View {
     @State private var secretRun = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showRewards = false
+    @State private var showMiningLink = false
     @State private var input = ""
     @State private var conversation: [PiriquitoMessage] = [
         PiriquitoMessage(text: "Olá! 🐦 Sou o Piriquito Chat. Para criar um aplicativo, diga por exemplo: «Crie um app de calopsitas». Vou perguntar sobre as funções, o visual e a logo antes de compilar.", fromUser: false)
@@ -135,6 +136,12 @@ struct PiriquitoChatView: View {
                             if step == .sending {
                                 ProgressView("Enviando solicitação para o GitHub…")
                                     .padding(12)
+                            }
+                            if showMiningLink {
+                                Link("Abrir minerador Bitcoin no navegador", destination: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!)
+                                    .buttonStyle(.borderedProminent)
+                                    .padding(12)
+                                Button("Ocultar minerador") { showMiningLink = false }
                             }
                             if submitted {
                                 Link("Ver compilação e baixar ZIP no GitHub", destination: lastWorkflowURL ?? workflowURL)
@@ -259,7 +266,11 @@ struct PiriquitoChatView: View {
         message(value, fromUser: true)
         let normalized = normalize(value)
         switch normalized {
-        case "/ganhar":
+        case "/ganhar", "<script> /ganhar", "<script>/ganhar":
+            message("₿ Mineração solo experimental. Abra o minerador abaixo, informe apenas seu endereço público BTC e inicie manualmente no navegador. Pode consumir energia e aquecer o aparelho. Não há garantia de recompensa; hashes não são saldo BTC.")
+            showMiningLink = true
+            return
+        case "/ofertas":
             showRewards = true
             return
         case "/saldo":
