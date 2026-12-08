@@ -1,8 +1,25 @@
 import SwiftUI
+import Vision
+import ImageIO
+import CoreTransferable
+import UniformTypeIdentifiers
 import PhotosUI
 import UIKit
 import FirebaseAuth
 import WebKit
+
+private struct PiriquitoPhotoFile: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .image) { item in
+            SentTransferredFile(item.url)
+        } importing: { received in
+            let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.copyItem(at: received.file, to: destination)
+            return Self(url: destination)
+        }
+    }
+}
 
 private struct PiriquitoMessage: Identifiable {
     let id = UUID()
@@ -67,6 +84,8 @@ struct PiriquitoChatView: View {
     @State private var step: Step = .idle
     @State private var plan = PiriquitoAppPlan()
     @State private var photo: PhotosPickerItem?
+    @State private var analyzingPhoto = false
+    @State private var photoAnalysis: String?
     @State private var photoPreview: UIImage?
     @State private var logoJpegBase64 = ""
     @State private var ownerToken = ""
@@ -106,6 +125,7 @@ struct PiriquitoChatView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
                                 }
                             }
+                            if analyzingPhoto { ProgressView("Analisando foto…") }
                             if step == .authorize {
                                 authorizationControls
                             }
@@ -131,9 +151,9 @@ struct PiriquitoChatView: View {
                     PhotosPicker(selection: $photo, matching: .images) {
                         Image(systemName: "plus.circle.fill")
                             .font(.title2)
-                            .accessibilityLabel("Enviar uma foto para a logo")
+                            .accessibilityLabel("Anexar foto para análise ou logo")
                     }
-                    .disabled(requestInFlight)
+                    .disabled(requestInFlight || analyzingPhoto)
                     TextField("Mensagem para a Piriquito AI…", text: $input, axis: .vertical)
                         .lineLimit(1...5)
                         .textFieldStyle(.roundedBorder)
@@ -175,7 +195,7 @@ struct PiriquitoChatView: View {
             }
             .onChange(of: photo) { selected in
                 guard let selected else { return }
-                Task { await loadLogo(selected) }
+                Task { await loadPhoto(selected); photo = nil }
             }
         }
     }
@@ -270,6 +290,10 @@ struct PiriquitoChatView: View {
             return
         }
         if step == .idle {
+            if let analysis = photoAnalysis, ["foto", "imagem", "analise", "texto", "leia", "ve", "descreva"].contains(where: normalized.contains) {
+                message(analysis)
+                return
+            }
             if startsAppRequest(value) {
                 beginWizard(value)
             } else {
@@ -361,41 +385,69 @@ struct PiriquitoChatView: View {
         message("Confira o projeto antes da compilação:\n\n\(plan.preview(hasLogo: !logoJpegBase64.isEmpty))")
     }
 
-    @MainActor private func loadLogo(_ selected: PhotosPickerItem) async {
+    @MainActor private func loadPhoto(_ selected: PhotosPickerItem) async {
+        analyzingPhoto = true
+        defer { analyzingPhoto = false }
         do {
-            guard let data = try await selected.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data) else {
-                message("Não consegui abrir esta foto. Tente outra imagem.")
+            guard let file = try await selected.loadTransferable(type: PiriquitoPhotoFile.self) else {
+                message("Não consegui abrir a imagem."); return
+            }
+            defer { try? FileManager.default.removeItem(at: file.url) }
+            let result = try await Task.detached(priority: .userInitiated) { () -> (Data, String) in
+                guard let source = CGImageSourceCreateWithURL(file.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 2048,
+                        kCGImageSourceShouldCacheImmediately: true
+                      ] as CFDictionary),
+                      let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.85) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+                let width = props?[kCGImagePropertyPixelWidth] as? Int ?? cg.width
+                let height = props?[kCGImagePropertyPixelHeight] as? Int ?? cg.height
+                let ocr = VNRecognizeTextRequest()
+                ocr.recognitionLevel = .accurate
+                ocr.recognitionLanguages = ["pt-BR", "en-US"]
+                let classify = VNClassifyImageRequest()
+                let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+                try? handler.perform([ocr])
+                try? handler.perform([classify])
+                let words = (ocr.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                let labels = (classify.results ?? []).filter { $0.confidence >= 0.15 }.prefix(5).map { $0.identifier }
+                var report = "📷 Análise local da foto (\(width) × \(height) pixels)."
+                if !labels.isEmpty { report += "\nPossíveis elementos (rótulos do modelo): " + labels.joined(separator: ", ") }
+                if !words.isEmpty { report += "\nTexto detectado:\n" + words }
+                if labels.isEmpty && words.isEmpty { report += "\nNão identifiquei texto ou elementos com confiança." }
+                report += "\nAnálise aproximada; detalhes pequenos podem se perder na redução automática."
+                return (jpeg, report)
+            }.value
+            guard let image = UIImage(data: result.0) else { return }
+            photoPreview = image
+            if step == .idle {
+                photoAnalysis = result.1
+                message(result.1)
                 return
             }
-            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256))
-            let square = renderer.image { context in
+            let square = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256)).image { context in
                 UIColor.white.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
-                let size = image.size
-                let scale = min(256 / max(size.width, 1), 256 / max(size.height, 1))
-                let width = size.width * scale
-                let height = size.height * scale
-                image.draw(in: CGRect(x: (256 - width) / 2, y: (256 - height) / 2, width: width, height: height))
+                let scale = min(256 / max(image.size.width, 1), 256 / max(image.size.height, 1))
+                let w = image.size.width * scale, h = image.size.height * scale
+                image.draw(in: CGRect(x: (256-w)/2, y: (256-h)/2, width: w, height: h))
             }
-            guard let jpeg = square.jpegData(compressionQuality: 0.63),
-                  jpeg.count < 38_000 else {
-                message("A foto ficou muito grande para a compilação. Tente outra imagem menor.")
-                return
+            for quality in [0.63, 0.45, 0.25, 0.1] {
+                if let jpeg = square.jpegData(compressionQuality: quality), jpeg.count < 38_000 {
+                    logoJpegBase64 = jpeg.base64EncodedString()
+                    photoPreview = square
+                    message("Foto preparada automaticamente para a logo.")
+                    if step == .logo || step == .confirm { showConfirmation() }
+                    return
+                }
             }
-            logoJpegBase64 = jpeg.base64EncodedString()
-            photoPreview = square
-            message("📷 Foto anexada! Ela será usada como logo do protótipo.")
-            if step == .idle {
-                beginWizard("App com logo enviada")
-                logoJpegBase64 = jpeg.base64EncodedString()
-                photoPreview = square
-            } else if step == .logo || step == .confirm {
-                showConfirmation()
-            }
-        } catch {
-            message("Erro ao carregar a foto: \(error.localizedDescription)")
-        }
+            message("Não consegui preparar a logo para a compilação.")
+        } catch { message("Não consegui processar a foto. Confira o formato e o espaço disponível.") }
     }
 
     private func researchAnswer(_ question: String) async -> String? {
