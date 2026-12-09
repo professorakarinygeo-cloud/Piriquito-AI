@@ -674,18 +674,47 @@ private struct PiriquitoMiningPanel: UIViewRepresentable {
         // survives closing/reopening the app and an unexpected battery shutdown.
         // Mining computation itself still stops when iOS terminates the app.
         config.websiteDataStore = .default()
+        let script = WKUserScript(
+            source: "window.piriquitoNativeAllowed = false;",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(script)
         let view = WKWebView(frame: .zero, configuration: config)
         let url = URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!
+        view.navigationDelegate = context.coordinator
+        context.coordinator.webView = view
+        context.coordinator.authorized = authorized
         view.load(URLRequest(url: url))
         return view
     }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        // Keep the saved history visible even when mining permission is off.
-        // The website itself blocks Start/Resume until permission is granted.
-        let allowed = authorized ? "true" : "false"
-        uiView.evaluateJavaScript("window.piriquitoSetNativeAuthorization && window.piriquitoSetNativeAuthorization(\(allowed))", completionHandler: nil)
+        // Grant/revoke only computing permission, not visibility of the web panel.
+        context.coordinator.authorized = authorized
+        context.coordinator.sendPermission()
     }
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: ()) {
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        weak var webView: WKWebView?
+        var authorized = false
+
+        func sendPermission() {
+            let allowed = authorized ? "true" : "false"
+            webView?.evaluateJavaScript(
+                "window.piriquitoSetNativeAuthorization && window.piriquitoSetNativeAuthorization(\(allowed))",
+                completionHandler: nil
+            )
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            sendPermission()
+        }
+    }
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        coordinator.authorized = false
+        coordinator.sendPermission()
         uiView.stopLoading()
         uiView.loadHTMLString("", baseURL: nil)
     }
