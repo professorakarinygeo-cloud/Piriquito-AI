@@ -85,7 +85,7 @@ struct PiriquitoNativeAlarmView: View {
                 tintColor: .purple
             )
             let config = AlarmManager.AlarmConfiguration<PiriquitoAlarmData>(
-                countdownDuration: Alarm.CountdownDuration(preAlert: 0, postAlert: 5 * 60),
+                countdownDuration: Alarm.CountdownDuration(preAlert: nil, postAlert: 5 * 60),
                 schedule: .fixed(newDate),
                 attributes: attributes
             )
