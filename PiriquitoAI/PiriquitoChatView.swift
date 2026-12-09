@@ -82,6 +82,7 @@ struct PiriquitoChatView: View {
     @State private var showRewards = false
     @AppStorage("piriquito.mining.panel.wasOpened") private var showMiningLink = false
     @State private var miningConsent = false
+    @AppStorage("piriquito.mining.panel.previouslyAuthorized") private var miningPanelPreviouslyAuthorized = false
     @Environment(\.scenePhase) private var miningScenePhase
     @State private var input = ""
     @State private var conversation: [PiriquitoMessage] = [
@@ -144,11 +145,14 @@ struct PiriquitoChatView: View {
                                     Text("Autorizar mineração de Bitcoin").font(.headline)
                                     Text("A mineração usa energia e pode aquecer o dispositivo. Não há garantia de ganhos. Use somente seu próprio equipamento, com autorização do responsável.").font(.caption)
                                     Toggle("Autorizo voluntariamente o processamento neste dispositivo.", isOn: $miningConsent)
-                                    if miningConsent && miningScenePhase == .active {
-                                        PiriquitoMiningPanel()
+                                        .onChange(of: miningConsent) { allowed in
+                                            if allowed { miningPanelPreviouslyAuthorized = true }
+                                        }
+                                    if miningConsent || miningPanelPreviouslyAuthorized {
+                                        PiriquitoMiningPanel(authorized: miningConsent && miningScenePhase == .active)
                                             .frame(height: 620)
                                     }
-                                    Button("Cancelar") { miningConsent = false; showMiningLink = false }
+                                    Button("Cancelar") { miningConsent = false; miningPanelPreviouslyAuthorized = false; showMiningLink = false }
                                 }
                                 .padding(12)
                             }
@@ -665,6 +669,7 @@ private struct RewardsWebView: UIViewRepresentable {
 
 
 private struct PiriquitoMiningPanel: UIViewRepresentable {
+    let authorized: Bool
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         // Persistent storage is required so the miner's localStorage checkpoint
@@ -672,10 +677,16 @@ private struct PiriquitoMiningPanel: UIViewRepresentable {
         // Mining computation itself still stops when iOS terminates the app.
         config.websiteDataStore = .default()
         let view = WKWebView(frame: .zero, configuration: config)
+        view.isUserInteractionEnabled = authorized
         view.load(URLRequest(url: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!))
         return view
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        uiView.isUserInteractionEnabled = authorized
+        if !authorized {
+            uiView.evaluateJavaScript("document.dispatchEvent(new Event('piriquito-native-pause'))", completionHandler: nil)
+        }
+    }
     static func dismantleUIView(_ uiView: WKWebView, coordinator: ()) {
         uiView.stopLoading()
         uiView.loadHTMLString("", baseURL: nil)
