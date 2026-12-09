@@ -82,7 +82,6 @@ struct PiriquitoChatView: View {
     @State private var showRewards = false
     @AppStorage("piriquito.mining.panel.wasOpened") private var showMiningLink = false
     @State private var miningConsent = false
-    @AppStorage("piriquito.mining.panel.previouslyAuthorized") private var miningPanelPreviouslyAuthorized = false
     @Environment(\.scenePhase) private var miningScenePhase
     @State private var input = ""
     @State private var conversation: [PiriquitoMessage] = [
@@ -142,17 +141,17 @@ struct PiriquitoChatView: View {
                             }
                             if showMiningLink {
                                 VStack(alignment: .leading, spacing: 12) {
-                                    Text("Autorizar mineração de Bitcoin").font(.headline)
+                                    Text("Painel de mineração de Bitcoin").font(.headline)
                                     Text("A mineração usa energia e pode aquecer o dispositivo. Não há garantia de ganhos. Use somente seu próprio equipamento, com autorização do responsável.").font(.caption)
-                                    Toggle("Autorizo voluntariamente o processamento neste dispositivo.", isOn: $miningConsent)
-                                        .onChange(of: miningConsent) { allowed in
-                                            if allowed { miningPanelPreviouslyAuthorized = true }
-                                        }
-                                    if miningConsent || miningPanelPreviouslyAuthorized {
-                                        PiriquitoMiningPanel(authorized: miningConsent && miningScenePhase == .active)
-                                            .frame(height: 620)
+                                    Text("O histórico pode ser consultado sem autorização. Para iniciar ou continuar os cálculos, autorize o uso do dispositivo e pressione Iniciar ou Continuar. Ao sair do app, os cálculos são pausados.")
+                                        .font(.caption)
+                                    Toggle("Autorizo a mineração neste dispositivo.", isOn: $miningConsent)
+                                    PiriquitoMiningPanel(authorized: miningConsent && miningScenePhase == .active)
+                                        .frame(height: 620)
+                                    Button("Fechar painel") {
+                                        miningConsent = false
+                                        showMiningLink = false
                                     }
-                                    Button("Cancelar") { miningConsent = false; miningPanelPreviouslyAuthorized = false; showMiningLink = false }
                                 }
                                 .padding(12)
                             }
@@ -287,7 +286,6 @@ struct PiriquitoChatView: View {
         switch normalized {
         case "/ganhar", "<script> /ganhar", "<script>/ganhar":
             message("₿ Mineração solo experimental. Autorize abaixo para carregar o painel dentro do chat. Informe seu endereço público BTC e confirme o início no painel. Pode consumir energia e aquecer o aparelho. Não há garantia de recompensa; hashes não são saldo BTC.")
-            miningConsent = false
             showMiningLink = true
             return
         case "/ofertas":
@@ -677,15 +675,15 @@ private struct PiriquitoMiningPanel: UIViewRepresentable {
         // Mining computation itself still stops when iOS terminates the app.
         config.websiteDataStore = .default()
         let view = WKWebView(frame: .zero, configuration: config)
-        view.isUserInteractionEnabled = authorized
-        view.load(URLRequest(url: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!))
+        let url = URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!
+        view.load(URLRequest(url: url))
         return view
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        uiView.isUserInteractionEnabled = authorized
-        if !authorized {
-            uiView.evaluateJavaScript("document.dispatchEvent(new Event('piriquito-native-pause'))", completionHandler: nil)
-        }
+        // Keep the saved history visible even when mining permission is off.
+        // The website itself blocks Start/Resume until permission is granted.
+        let allowed = authorized ? "true" : "false"
+        uiView.evaluateJavaScript("window.piriquitoSetNativeAuthorization && window.piriquitoSetNativeAuthorization(\(allowed))", completionHandler: nil)
     }
     static func dismantleUIView(_ uiView: WKWebView, coordinator: ()) {
         uiView.stopLoading()
