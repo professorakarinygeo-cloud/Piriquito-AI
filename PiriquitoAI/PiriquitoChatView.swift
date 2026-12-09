@@ -141,6 +141,12 @@ struct PiriquitoChatView: View {
                             }
                             if showMiningLink {
                                 VStack(alignment: .leading, spacing: 12) {
+                                    if #available(iOS 26.0, *) {
+                                        PiriquitoNativeAlarmView()
+                                    } else {
+                                        Text("Despertador nativo disponível no iOS 26 ou superior.")
+                                            .font(.caption)
+                                    }
                                     Text("Painel de mineração de Bitcoin").font(.headline)
                                     Text("A mineração usa energia e pode aquecer o dispositivo. Não há garantia de ganhos. Use somente seu próprio equipamento, com autorização do responsável.").font(.caption)
                                     Text("O histórico pode ser consultado sem autorização. Para iniciar ou continuar os cálculos, autorize o uso do dispositivo e pressione Iniciar ou Continuar. Ao sair do app, os cálculos são pausados.")
