@@ -665,7 +665,10 @@ private struct RewardsWebView: UIViewRepresentable {
 private struct PiriquitoMiningPanel: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        // Persistent storage is required so the miner's localStorage checkpoint
+        // survives closing/reopening the app and an unexpected battery shutdown.
+        // Mining computation itself still stops when iOS terminates the app.
+        config.websiteDataStore = .default()
         let view = WKWebView(frame: .zero, configuration: config)
         view.load(URLRequest(url: URL(string: "https://professorakarinygeo-cloud.github.io/Piriquito-Mining-Web/luckyhash/")!))
         return view
