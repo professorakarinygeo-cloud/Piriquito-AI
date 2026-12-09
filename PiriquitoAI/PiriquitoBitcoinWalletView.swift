@@ -54,7 +54,18 @@ struct PiriquitoBitcoinWalletView: View {
                         Text("Nunca informe sua chave privada ou frase de recuperação.")
                             .font(.footnote).foregroundStyle(.secondary)
                     default:
-                        ContentUnavailableView("Nenhuma transação", systemImage: "clock.arrow.circlepath", description: Text("Quando o serviço Bitcoin estiver conectado, apenas transações verificadas aparecerão aqui."))
+                        VStack(spacing: 12) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 42))
+                                .foregroundStyle(.secondary)
+                            Text("Nenhuma transação").font(.headline)
+                            Text("Quando o serviço Bitcoin estiver conectado, apenas transações verificadas aparecerão aqui.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
                     }
                 }.padding()
             }
