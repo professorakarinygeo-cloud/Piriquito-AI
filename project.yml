@@ -23,6 +23,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: "Piriquito AI"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSAlarmKitUsageDescription: "Permitir que a Piriquito AI programe despertadores que tocam mesmo com o aplicativo fechado."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Permitir salvar uma imagem criada no Piriquito AI."
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
