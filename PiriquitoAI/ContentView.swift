@@ -98,6 +98,7 @@ struct ContentView: View {
             }.tabItem { Label("Site", systemImage: "globe") }
             HistoricalRestoreView().tabItem { Label("Restaurar", systemImage: "photo.on.rectangle") }
             RewardsBalanceView().tabItem { Label("Saldo", systemImage: "wallet.pass") }
+            PiriquitoBitcoinWalletView().tabItem { Label("Carteira BTC", systemImage: "bitcoinsign.circle.fill") }
             NavigationStack {
                 Form {
                     Section("Bitcoin — mineração experimental") {
