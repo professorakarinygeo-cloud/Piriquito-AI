@@ -109,6 +109,7 @@ struct ContentView: View {
                 }.navigationTitle("Bitcoin")
             }.tabItem { Label("Bitcoin", systemImage: "bitcoinsign.circle") }
             PiriquitoStoreView().tabItem { Label("Loja", systemImage: "storefront") }
+            PiriquitoNotificationsView().tabItem { Label("Avisos", systemImage: "bell.badge") }
             LocalAccountView().tabItem { Label("Conta", systemImage: "person.crop.circle") }
         }
         .tint(.indigo)
