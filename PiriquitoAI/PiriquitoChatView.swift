@@ -80,7 +80,7 @@ struct PiriquitoChatView: View {
     @State private var secretRun = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showRewards = false
-    @State private var showMiningLink = false
+    @AppStorage("piriquito.mining.panel.wasOpened") private var showMiningLink = false
     @State private var miningConsent = false
     @Environment(\.scenePhase) private var miningScenePhase
     @State private var input = ""
@@ -188,6 +188,8 @@ struct PiriquitoChatView: View {
             }
             .navigationTitle("Piriquito Chat")
             .onChange(of: miningScenePhase) { phase in
+                // Retain the panel's visibility across app restarts but always
+                // revoke consent when the app leaves the foreground.
                 if phase != .active { miningConsent = false }
             }
             .onDisappear { miningConsent = false }
